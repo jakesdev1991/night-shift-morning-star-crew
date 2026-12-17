@@ -8,7 +8,8 @@ Night Shift (WeMakeDevs), Dec 17-23, 2026. Deadline Dec 23, 1:29 PM EST.
 | Built with Tirion (main tool) | Tirion commits/diffs from first implementation onward | In progress |
 | Agents run on Omega | `src/crew/` roles and handoffs, run logs | Roles implemented; live execution next milestone |
 | SonarQube Cloud gate passing on main | SonarQube project link in README once bound | Workflow present; Cloud binding pending |
-| Safety broker: budget, RPM, kill switch, reservations | `src/safety/`, `docs/BROKER.md`, `npm run broker:demo` | Implemented + tested + demoed Dec 17 |
+| Safety broker: budget, RPM, kill switch, reservations | `src/safety/`, `docs/BROKER.md`, `npm run broker:demo` | Implemented + tested + demoed Dec 17; accounting model kernel-checked separately |
+| Lean formal budget model | `formal/NightShiftBudget.lean`, pinned upstream source, GitHub Actions run 50183155547 | Lean 4.32 proof passed; does not prove TypeScript refinement or vendor spend |
 | 6+ hour unattended run with log | `runs/` timestamped log, Dec 21-22 overnight | Scheduled |
 | Pull-the-plug recovery | Checkpoint store + broker crash-recovery test; live demo segment | Store tested; live demo scheduled Dec 21-22 |
 | Demo video <= 3 minutes | Link added before submission | Dec 22 |

@@ -28,11 +28,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Pin the user's proof repository to an immutable commit. Its Lean
       # budget ledger is MIT-licensed (see formal/UPSTREAM.md).
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: jakesdev1991/Omega_Theory_Everything
           ref: 71b13268cd9333f8acf4b6f55d9e1129a2d874b8
