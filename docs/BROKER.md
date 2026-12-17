@@ -24,8 +24,14 @@ remaining budget.
 ## Persistence and crash recovery
 
 - Budget state (committed tokens/USD, open reservations, per-agent
-  totals) lives in `runs/broker-state.json` (override with
-  `NIGHT_SHIFT_STATE_FILE`). Rate hits live alongside it.
+  totals, and the hash-chained formal ledger journal) lives in
+  `runs/broker-state.json` (override with `NIGHT_SHIFT_STATE_FILE`). Rate
+  hits live alongside it.
+- `npm run broker:proof` replays token and microdollar reserve/settle events
+  against the pinned Lean ledger. It requires `NIGHT_SHIFT_FORMAL_PROJECT_DIR`
+  and a built Lean/Mathlib toolchain; it fails closed when unavailable or
+  when a trace exceeds capacity. USD use rounds upward and capacity downward.
+  Legacy state migrates to a clearly marked incomplete-history baseline.
 - Every mutation is written atomically (temp file + rename) before the
   call returns. A crash after `reserve()` cannot lose the reservation.
 - Corrupt state **fails closed**: an unreadable file throws instead of

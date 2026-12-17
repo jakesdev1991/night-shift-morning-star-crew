@@ -10,9 +10,22 @@ results and includes a positive and negative executable example.
 
 The `Formal budget safety (Lean 4)` workflow checks only when broker/safety
 code or formal assets change. It builds the upstream budget module with the
-pinned Lean/Mathlib toolchain, then asks Lean to kernel-check Night Shift's
-derived theorems. It does not build the entire physics corpus for an
-unrelated TypeScript change.
+pinned Lean/Mathlib toolchain, kernel-checks Night Shift's derived theorems,
+then runs `formal:smoke`: a real bounded TypeScript broker trace must replay
+successfully in Lean, and an over-reservation trace must fail the Lean proof
+obligation. It does not build the entire physics corpus for an unrelated
+TypeScript change.
+
+At runtime, `npm run broker:proof` replays the persisted hash-chained ledger
+from `NIGHT_SHIFT_STATE_FILE` using the installed upstream Lean project. It
+prints a proof receipt with the trace head hash, generated Lean source hash,
+protocol version, event count, toolchain version, and whether pre-migration
+history is complete. It refuses to report success when
+Lean is missing, the trace hash chain is invalid, or the Lean replay fails.
+The event journal is persisted atomically with budget state; an in-file edit
+is hash-detected. A hash chain is tamper-evident, not rollback-proof: an
+attacker able to replace the entire state and all subsequent hashes can still
+rewrite it unless an external checkpoint anchors the head hash.
 
 ## How this is different from ordinary tests
 
@@ -32,12 +45,7 @@ identity, or rollback. Therefore the Lean workflow currently proves the
 **accounting model**, not the TypeScript implementation, vendor invoices, or
 Tirion's internal requests.
 
-Next bridge: emit a canonical broker transition trace, define exact mapping
-rules into `CBwK.LedgerAction`, replay that trace in Lean, and cross-test the
-adapter against the TypeScript broker. A trace must be rejected on malformed
-or over-capacity operations; the proof receipt should bind to the run capsule
-by hash. Only after that bridge exists should we describe an individual run
-as formally checked.
+The initial trace bridge is implemented: each persisted reserve/settle/release/reap event carries integer token units and conservatively rounded microdollars; a SHA-256 chain detects in-file edits; `formal:smoke` checks both a real bounded broker trace and an over-reservation failure in Lean. The adapter rounds usage up and capacities down. It still needs broader crash/migration/concurrency conformance tests, per-run capsule integration, and an external anchor against whole-file rollback. Until those are complete, a Lean receipt means only that the recorded trace fits the abstract ledger model—not that the trace is complete history or that vendor billing was bounded.
 
 The upstream repository also provides `lean-verify`, a local Docker-isolated
 Lean/SafeVerify service for comparing untrusted proof candidates to immutable

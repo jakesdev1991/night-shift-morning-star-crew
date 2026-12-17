@@ -1,9 +1,10 @@
 import { SafetyBroker } from "./safety/broker.ts";
 import { engageKillSwitch, disengageKillSwitch } from "./safety/kill-switch.ts";
+import { verifyBudgetTraceWithLean } from "./verification/lean-trace.ts";
 
 /**
  * Broker CLI for judges and operators. Run with:
- *   node src/cli.ts status | kill | unkill | recover | demo | crew:run <role> <job>
+ *   node src/cli.ts status | kill | unkill | recover | demo | broker:proof | formal:smoke | crew:run <role> <job>
  *
  * `demo` runs the adversarial scenarios against throwaway state files
  * and prints pass/fail for each — the same checks as the test suite,
@@ -14,6 +15,53 @@ const command = process.argv[2] ?? "status";
 
 function broker(): SafetyBroker {
   return SafetyBroker.fromEnv();
+}
+
+async function formalSmoke(): Promise<void> {
+  const projectDir = process.env.NIGHT_SHIFT_FORMAL_PROJECT_DIR;
+  if (!projectDir) throw new Error("NIGHT_SHIFT_FORMAL_PROJECT_DIR is required for formal:smoke");
+  const safe = new SafetyBroker({ maxTokens: 100, maxUsd: 1, maxRpm: 10 });
+  await safe.run({ tokens: 40, usd: 0.4 }, async () => ({
+    result: "safe-smoke",
+    actualTokens: 25,
+    actualUsd: 0.2,
+  }), "formal-smoke");
+  const proof = await verifyBudgetTraceWithLean(safe, { projectDir });
+  if (
+    !proof.verified ||
+    proof.eventCount !== 2 ||
+    !/^[a-f0-9]{64}$/.test(proof.proofSourceHash) ||
+    proof.protocol !== "night-shift-budget-ledger/v1"
+  ) {
+    throw new Error("valid trace did not produce expected Lean proof receipt");
+  }
+  console.log(`PASS Lean accepted bounded trace; events=${proof.eventCount}; head=${proof.headHash}`);
+
+  const overrun = new SafetyBroker({ maxTokens: 100, maxUsd: 1, maxRpm: 10 });
+  await overrun.run({ tokens: 10, usd: 0.1 }, async () => ({
+    result: "overrun-smoke",
+    actualTokens: 11,
+    actualUsd: 0.11,
+  }), "formal-smoke-overrun");
+  let rejected = false;
+  try {
+    await verifyBudgetTraceWithLean(overrun, { projectDir });
+  } catch (error) {
+    const diagnostic = String(error);
+    if (!/decide|failed to prove|unsolved goals/i.test(diagnostic)) throw error;
+    rejected = true;
+  }
+  if (!rejected) throw new Error("Lean unexpectedly accepted an over-reservation trace");
+  console.log("PASS Lean rejected over-reservation trace");
+}
+
+async function verifyBudgetTrace(): Promise<void> {
+  const projectDir = process.env.NIGHT_SHIFT_FORMAL_PROJECT_DIR;
+  if (!projectDir) {
+    throw new Error("set NIGHT_SHIFT_FORMAL_PROJECT_DIR to Omega_Theory_Everything/lean_proofs; proof verification never silently falls back to a mock");
+  }
+  const proof = await verifyBudgetTraceWithLean(broker(), { projectDir });
+  console.log(JSON.stringify(proof, null, 2));
 }
 
 async function runCrew(): Promise<void> {
@@ -164,7 +212,13 @@ switch (command) {
   case "crew:run":
     await runCrew();
     break;
+  case "broker:proof":
+    await verifyBudgetTrace();
+    break;
+  case "formal:smoke":
+    await formalSmoke();
+    break;
   default:
-    console.error(`unknown command: ${command} (status|kill|unkill|recover|demo|crew:run)`);
+    console.error(`unknown command: ${command} (status|kill|unkill|recover|demo|broker:proof|formal:smoke|crew:run)`);
     process.exitCode = 1;
 }

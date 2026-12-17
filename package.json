@@ -17,6 +17,8 @@
     "broker:unkill": "node src/cli.ts unkill",
     "broker:recover": "node src/cli.ts recover",
     "broker:demo": "node src/cli.ts demo",
+    "broker:proof": "node src/cli.ts broker:proof",
+    "formal:smoke": "node src/cli.ts formal:smoke",
     "crew:run": "node src/cli.ts crew:run"
   },
   "dependencies": {

@@ -6,12 +6,22 @@ on:
     paths:
       - "src/safety/**"
       - "src/crew/brokered-provider.ts"
+      - "src/verification/lean-trace.ts"
+      - "src/cli.ts"
+      - "package.json"
+      - "package-lock.json"
+      - "tests/lean-trace.test.ts"
       - "formal/**"
       - ".github/workflows/formal-safety.yml"
   pull_request:
     paths:
       - "src/safety/**"
       - "src/crew/brokered-provider.ts"
+      - "src/verification/lean-trace.ts"
+      - "src/cli.ts"
+      - "package.json"
+      - "package-lock.json"
+      - "tests/lean-trace.test.ts"
       - "formal/**"
       - ".github/workflows/formal-safety.yml"
 
@@ -49,8 +59,20 @@ jobs:
           test: false
           lint: false
 
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
       - name: Kernel-check Night Shift specializations
         working-directory: formal/upstream/lean_proofs
         run: |
           cp "$GITHUB_WORKSPACE/formal/NightShiftBudget.lean" ./NightShiftBudget.lean
           lake env lean NightShiftBudget.lean
+
+      - name: Replay safe and over-budget broker traces in Lean
+        run: npm run formal:smoke
+        env:
+          NIGHT_SHIFT_FORMAL_PROJECT_DIR: ${{ github.workspace }}/formal/upstream/lean_proofs

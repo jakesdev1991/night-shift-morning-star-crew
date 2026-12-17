@@ -36,17 +36,20 @@ morning report, not a surprise.
   kill switch. No unattended agent call happens before the broker is tested.
 - **SonarQube + tests own the merge decision.** A failed quality gate or a
   red test suite blocks integration. No agent can vote itself past the gate.
-- **Checkpoints own recovery.** Progress is persisted after every step, so
-  the pull-the-plug test passes: kill the crew mid-job, restart it, and it
-  resumes from the last saved step without redoing finished work.
+- **Checkpoints own recovery.** Completed controller steps are persisted
+  and skipped after restart. This is tested offline; interruption during an
+  in-flight model call and the six-hour unattended pull-the-plug run are not
+  yet demonstrated.
 - **The morning report owns the evidence.** Timestamped run logs, budget
   usage, diffs, verification results, and an honest list of what failed.
 - **Lean checks the accounting model.** We pin the budget ledger from
   [`Omega_Theory_Everything`](https://github.com/jakesdev1991/Omega_Theory_Everything)
   and kernel-check capacity-conservation theorems in a focused Lean 4 CI
-  job. This is a formal proof of the abstract ledger—not yet a proof of the
-  TypeScript broker or a provider invoice. The code-to-model trace bridge is
-  an explicit next step; see [`docs/FORMAL_VERIFICATION.md`](docs/FORMAL_VERIFICATION.md).
+  job. Budget transitions now form a hash-chained journal; CI replays both
+  a bounded trace and an over-reservation trace in Lean. This proves the
+  recorded trace fits the abstract ledger—not the TypeScript implementation
+  or a provider invoice—and a hash chain alone cannot stop whole-file
+  rollback. See [`docs/FORMAL_VERIFICATION.md`](docs/FORMAL_VERIFICATION.md).
 
 ## Project rules
 

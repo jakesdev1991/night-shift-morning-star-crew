@@ -22,6 +22,10 @@ export {
 export type { CrewRunResult, WorkflowResult, WorkflowStepResult } from "./crew/omega.ts";
 export { createCrewAgents, createCrewTools, crewAgentIds } from "./crew/agents.ts";
 export { brokeredProvider, estimateRequestTokens } from "./crew/brokered-provider.ts";
+export { renderLeanTrace, verifyTraceChain, usdToMicros } from "./safety/ledger-trace.ts";
+export type { BudgetTraceEvent, LedgerTraceSnapshot, LedgerAction } from "./safety/ledger-trace.ts";
+export { verifyBudgetTraceWithLean } from "./verification/lean-trace.ts";
+export type { LeanTraceProof, LeanTraceOptions } from "./verification/lean-trace.ts";
 export { mergeGate } from "./verification/merge-gate.ts";
 export { CheckpointStore } from "./persistence/checkpoints.ts";
 export { morningReport } from "./reporting/morning-report.ts";

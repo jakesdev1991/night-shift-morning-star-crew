@@ -1,4 +1,14 @@
 import { loadJsonState, saveJsonState } from "./state-store.ts";
+import {
+  addTraceEvent,
+  releaseAction,
+  reserveAction,
+  settleAction,
+  usdToMicros,
+  verifyTraceChain,
+  type BudgetTraceEvent,
+  type LedgerTraceSnapshot,
+} from "./ledger-trace.ts";
 
 export interface BudgetLimits {
   maxTokens: number;
@@ -51,6 +61,9 @@ interface PersistedState {
   counter: number;
   reservations: Reservation[];
   perAgentCommitted: Record<string, { tokens: number; usd: number }>;
+  traceVersion?: number;
+  traceEvents?: BudgetTraceEvent[];
+  traceCompleteHistory?: boolean;
 }
 
 const DEFAULT_TTL_MS = 10 * 60_000;
@@ -85,6 +98,8 @@ export class BudgetController {
   private readonly reservations = new Map<string, Reservation>();
   private readonly perAgentCommitted = new Map<string, { tokens: number; usd: number }>();
   private counter = 0;
+  private traceEvents: BudgetTraceEvent[] = [];
+  private traceCompleteHistory = true;
 
   private readonly limits: BudgetLimits;
   private readonly stateFile?: string;
@@ -157,7 +172,17 @@ export class BudgetController {
       usd,
       createdAt: this.now(),
     };
+    const tokenAction = reserveAction(tokens);
+    const usdAction = reserveAction(usdToMicros(usd));
     this.reservations.set(reservation.id, reservation);
+    addTraceEvent(this.traceEvents, {
+      at: new Date(this.now()).toISOString(),
+      kind: "reserve",
+      reservationId: reservation.id,
+      agentId,
+      tokens: tokenAction,
+      usdMicros: usdAction,
+    });
     this.persist();
     return reservation;
   }
@@ -166,6 +191,16 @@ export class BudgetController {
     assertAmount("actualTokens", actualTokens);
     assertAmount("actualUsd", actualUsd);
     const reservation = this.mustGet(id);
+    const tokenAction = settleAction(reservation.tokens, actualTokens);
+    const usdAction = settleAction(usdToMicros(reservation.usd), usdToMicros(actualUsd));
+    addTraceEvent(this.traceEvents, {
+      at: new Date(this.now()).toISOString(),
+      kind: "settle",
+      reservationId: reservation.id,
+      agentId: reservation.agentId,
+      tokens: tokenAction,
+      usdMicros: usdAction,
+    });
     this.reservations.delete(id);
     this.committedTokens += actualTokens;
     this.committedUsd += actualUsd;
@@ -188,7 +223,15 @@ export class BudgetController {
   }
 
   release(id: string): void {
-    this.mustGet(id);
+    const reservation = this.mustGet(id);
+    addTraceEvent(this.traceEvents, {
+      at: new Date(this.now()).toISOString(),
+      kind: "release",
+      reservationId: reservation.id,
+      agentId: reservation.agentId,
+      tokens: releaseAction(reservation.tokens),
+      usdMicros: releaseAction(usdToMicros(reservation.usd)),
+    });
     this.reservations.delete(id);
     this.persist();
   }
@@ -198,12 +241,34 @@ export class BudgetController {
     let reaped = 0;
     for (const [id, r] of this.reservations) {
       if (nowMs - r.createdAt > this.ttlMs) {
+        addTraceEvent(this.traceEvents, {
+          at: new Date(nowMs).toISOString(),
+          kind: "reap",
+          reservationId: r.id,
+          agentId: r.agentId,
+          tokens: releaseAction(r.tokens),
+          usdMicros: releaseAction(usdToMicros(r.usd)),
+        });
         this.reservations.delete(id);
         reaped++;
       }
     }
     if (reaped > 0) this.persist();
     return reaped;
+  }
+
+  limitsSnapshot(): BudgetLimits {
+    return { ...this.limits };
+  }
+
+  traceSnapshot(): LedgerTraceSnapshot {
+    const integrity = verifyTraceChain(this.traceEvents);
+    if (!integrity.valid) throw new Error(`budget trace integrity failure: ${integrity.reason}`);
+    return {
+      events: this.traceEvents.map((event) => structuredClone(event)),
+      completeHistory: this.traceCompleteHistory,
+      headHash: this.traceEvents.at(-1)?.hash ?? "0".repeat(64),
+    };
   }
 
   snapshot(): BudgetSnapshot {
@@ -251,6 +316,16 @@ export class BudgetController {
   private load(): void {
     const state = loadJsonState<PersistedState>(this.stateFile as string);
     if (!state) return;
+    if (
+      !Number.isFinite(state.committedTokens) ||
+      !Number.isFinite(state.committedUsd) ||
+      !Number.isSafeInteger(state.counter) ||
+      !Array.isArray(state.reservations) ||
+      typeof state.perAgentCommitted !== "object" ||
+      state.perAgentCommitted === null
+    ) {
+      throw new Error("broker state schema invalid, refusing to reset budget");
+    }
     this.committedTokens = state.committedTokens;
     this.committedUsd = state.committedUsd;
     this.counter = state.counter;
@@ -258,6 +333,35 @@ export class BudgetController {
     for (const [agentId, totals] of Object.entries(state.perAgentCommitted)) {
       this.perAgentCommitted.set(agentId, totals);
     }
+
+    if (state.traceVersion === 2) {
+      if (!Array.isArray(state.traceEvents) || typeof state.traceCompleteHistory !== "boolean") {
+        throw new Error("broker trace missing or invalid, refusing to reset budget");
+      }
+      const integrity = verifyTraceChain(state.traceEvents);
+      if (!integrity.valid) throw new Error(`broker trace corrupt, refusing to reset budget: ${integrity.reason}`);
+      this.traceEvents = state.traceEvents;
+      this.traceCompleteHistory = state.traceCompleteHistory;
+      return;
+    }
+    if (state.traceVersion !== undefined || state.traceEvents !== undefined) {
+      throw new Error("unsupported broker trace version, refusing to reset budget");
+    }
+
+    // One-time migration of pre-ledger state. Its totals become a hashed
+    // starting snapshot, but unavailable pre-migration history is not
+    // falsely represented as formally replayed.
+    const reserved = this.reservedTotals();
+    addTraceEvent(this.traceEvents, {
+      at: new Date(this.now()).toISOString(),
+      kind: "legacy_snapshot",
+      reservationId: "legacy-state",
+      agentId: "migration",
+      tokens: reserveAction(Math.ceil(this.committedTokens) + Math.ceil(reserved.tokens)),
+      usdMicros: reserveAction(usdToMicros(this.committedUsd + reserved.usd)),
+    });
+    this.traceCompleteHistory = false;
+    this.persist();
   }
 
   private persist(): void {
@@ -268,6 +372,9 @@ export class BudgetController {
       counter: this.counter,
       reservations: [...this.reservations.values()],
       perAgentCommitted: Object.fromEntries(this.perAgentCommitted),
+      traceVersion: 2,
+      traceEvents: this.traceEvents,
+      traceCompleteHistory: this.traceCompleteHistory,
     };
     saveJsonState(this.stateFile, state);
   }
