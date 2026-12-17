@@ -16,7 +16,8 @@
     "broker:kill": "node src/cli.ts kill",
     "broker:unkill": "node src/cli.ts unkill",
     "broker:recover": "node src/cli.ts recover",
-    "broker:demo": "node src/cli.ts demo"
+    "broker:demo": "node src/cli.ts demo",
+    "crew:run": "node src/cli.ts crew:run"
   },
   "dependencies": {
     "@future-agi/omega-core": "^1.5.0",

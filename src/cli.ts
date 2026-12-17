@@ -3,7 +3,7 @@ import { engageKillSwitch, disengageKillSwitch } from "./safety/kill-switch.ts";
 
 /**
  * Broker CLI for judges and operators. Run with:
- *   node src/cli.ts status | kill | unkill | recover | demo
+ *   node src/cli.ts status | kill | unkill | recover | demo | crew:run <role> <job>
  *
  * `demo` runs the adversarial scenarios against throwaway state files
  * and prints pass/fail for each — the same checks as the test suite,
@@ -14,6 +14,19 @@ const command = process.argv[2] ?? "status";
 
 function broker(): SafetyBroker {
   return SafetyBroker.fromEnv();
+}
+
+async function runCrew(): Promise<void> {
+  const role = process.argv[3];
+  const job = process.argv.slice(4).join(" ");
+  if (!role || !job) throw new Error("usage: npm run crew:run -- <role> <job>");
+  if (!process.env.OMEGA_MODEL_API_KEY || !process.env.OMEGA_MODEL_BASE_URL) {
+    throw new Error("live Omega needs OMEGA_MODEL_API_KEY and OMEGA_MODEL_BASE_URL (values are never printed)");
+  }
+  const { createGatewayProvider, runCrewRole } = await import("./crew/omega.ts");
+  const b = broker();
+  const result = await runCrewRole(b, createGatewayProvider(), role, job, process.cwd());
+  console.log(JSON.stringify({ ...result, broker: b.status() }, null, 2));
 }
 
 async function demo(): Promise<void> {
@@ -148,7 +161,10 @@ switch (command) {
   case "demo":
     await demo();
     break;
+  case "crew:run":
+    await runCrew();
+    break;
   default:
-    console.error(`unknown command: ${command} (status|kill|unkill|recover|demo)`);
+    console.error(`unknown command: ${command} (status|kill|unkill|recover|demo|crew:run)`);
     process.exitCode = 1;
 }
