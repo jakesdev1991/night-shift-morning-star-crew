@@ -2,7 +2,7 @@ name: Formal budget safety (Lean 4)
 
 on:
   push:
-    branches: [main]
+    branches: [main, "arena/**"]
     paths:
       - "src/safety/**"
       - "src/crew/brokered-provider.ts"
