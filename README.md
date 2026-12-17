@@ -10,6 +10,31 @@ failing tests, hands repairs to Tirion, and nothing merges until the
 SonarQube quality gate and the test suite both pass. You wake up to a
 morning report, not a surprise.
 
+## Goals
+
+Win **Best use of both tools** at Night Shift by proving, in public, that an
+autonomous crew can be trusted overnight:
+
+1. **Omega crew, Tirion hands, Sonar judge.** Omega agents plan, delegate,
+   and review; Tirion writes and repairs the actual code; the SonarQube
+   quality gate plus the test suite decide what merges. No agent votes
+   itself past the gate.
+2. **Enforceable limits.** Every model request passes through the safety
+   broker: persistent budget with a hard stop, global rate limit,
+   reservations before calls, and a kill switch. When the budget is gone,
+   work stops.
+3. **Six hours unattended.** The crew runs on its own for at least six
+   hours overnight Dec 21–22, 2026, with a timestamped log in `runs/`
+   showing nobody touched it.
+4. **Pull-the-plug recovery.** Kill the crew mid-job, restart it, and it
+   resumes from its last checkpoint without redoing finished work —
+   demonstrated in the demo, repeatable by the judges.
+5. **An honest morning report.** What changed, what it cost, what passed,
+   and what failed — waiting when you wake up.
+6. **Deadline.** Submitted before **Dec 23, 2026 at 1:29 PM EST**
+   (11:59 PM IST), with the public repo, passing SonarQube gate, six-hour
+   run log, demo video (3 minutes or less), and feedback form.
+
 ## How it works
 
 - **Omega owns the crew.** Agents built on
