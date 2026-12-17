@@ -10,6 +10,15 @@ failing tests, hands repairs to Tirion, and nothing merges until the
 SonarQube quality gate and the test suite both pass. You wake up to a
 morning report, not a surprise.
 
+> **Current implementation status:** the repository has the persistent
+> broker, Omega role wiring, checkpointed controller workflow, and offline
+> tests. It has not yet demonstrated live Omega execution, a broker-metered
+> Tirion repair, a passing SonarQube Cloud gate, or an unattended overnight
+> run. The sections below describe the intended system; see
+> [`docs/CONTEST_READINESS.md`](docs/CONTEST_READINESS.md) for the
+> implemented / tested / demonstrated split. We will not label simulations
+> or model-level Lean proofs as live autonomous-operation evidence.
+
 ## How it works
 
 - **Omega owns the crew.** Agents built on
@@ -32,6 +41,12 @@ morning report, not a surprise.
   resumes from the last saved step without redoing finished work.
 - **The morning report owns the evidence.** Timestamped run logs, budget
   usage, diffs, verification results, and an honest list of what failed.
+- **Lean checks the accounting model.** We pin the budget ledger from
+  [`Omega_Theory_Everything`](https://github.com/jakesdev1991/Omega_Theory_Everything)
+  and kernel-check capacity-conservation theorems in a focused Lean 4 CI
+  job. This is a formal proof of the abstract ledger—not yet a proof of the
+  TypeScript broker or a provider invoice. The code-to-model trace bridge is
+  an explicit next step; see [`docs/FORMAL_VERIFICATION.md`](docs/FORMAL_VERIFICATION.md).
 
 ## Project rules
 
