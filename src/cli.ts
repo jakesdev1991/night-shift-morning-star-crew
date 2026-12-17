@@ -1,6 +1,7 @@
 import { SafetyBroker } from "./safety/broker.ts";
 import { engageKillSwitch, disengageKillSwitch } from "./safety/kill-switch.ts";
 import { verifyBudgetTraceWithLean } from "./verification/lean-trace.ts";
+import { createEvidenceCapsule, verifyEvidenceCapsule } from "./evidence/capsule.ts";
 
 /**
  * Broker CLI for judges and operators. Run with:
@@ -15,6 +16,33 @@ const command = process.argv[2] ?? "status";
 
 function broker(): SafetyBroker {
   return SafetyBroker.fromEnv();
+}
+
+async function capsuleDemo(): Promise<void> {
+  const { mkdtemp, readFile, rm, writeFile } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const root = await mkdtemp(join(tmpdir(), "night-shift-capsule-demo-"));
+  const capsuleDir = join(root, "evidence-capsule");
+  try {
+    const demo = await createEvidenceCapsule(capsuleDir, {
+      mission: "Demonstrate a reproducible, offline evidence handoff",
+      acceptance: ["capsule is self-contained", "artifact integrity verifies", "tampering is detected"],
+      verdict: "partial",
+      events: [{ at: new Date().toISOString(), type: "offline-demo", summary: "Keyless capsule integrity demonstration", status: "pass" }],
+      artifacts: [{ path: "results/demo.txt", mediaType: "text/plain", content: "Offline deterministic capsule demo; no model calls or credentials used.\\n" }],
+    });
+    const clean = await verifyEvidenceCapsule(capsuleDir);
+    if (!clean.valid) throw new Error(`fresh capsule failed: ${clean.errors.join("; ")}`);
+    await writeFile(join(capsuleDir, "results/demo.txt"), "tampered\\n");
+    const tampered = await verifyEvidenceCapsule(capsuleDir);
+    if (tampered.valid) throw new Error("tampered artifact unexpectedly verified");
+    console.log(JSON.stringify({ verdict: demo.verdict, cleanCapsule: clean.valid, tamperDetected: !tampered.valid, tamperErrors: tampered.errors }, null, 2));
+    // Read back the manifest to demonstrate the on-disk deliverable was produced.
+    await readFile(join(capsuleDir, "manifest.json"), "utf8");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 }
 
 async function formalSmoke(): Promise<void> {
@@ -217,6 +245,9 @@ switch (command) {
     break;
   case "formal:smoke":
     await formalSmoke();
+    break;
+  case "capsule:demo":
+    await capsuleDemo();
     break;
   default:
     console.error(`unknown command: ${command} (status|kill|unkill|recover|demo|broker:proof|formal:smoke|crew:run)`);

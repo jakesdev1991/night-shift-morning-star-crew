@@ -51,6 +51,14 @@ morning report, not a surprise.
   or a provider invoice—and a hash chain alone cannot stop whole-file
   rollback. See [`docs/FORMAL_VERIFICATION.md`](docs/FORMAL_VERIFICATION.md).
 
+## Portable evidence capsules
+
+Package a provider-neutral run record with explicit acceptance criteria,
+verdict, timeline, and hashed artifacts for offline review. Try
+`npm run capsule:demo`; see [capsule format and trust limits](docs/EVIDENCE_CAPSULES.md).
+Capsule hashes detect artifact changes, but do not authenticate a manifest or
+prove recorded events happened.
+
 ## Project rules
 
 1. **Broker first, supervised.** Tirion's first task is building the broker
@@ -112,6 +120,7 @@ src/
   verification/  Tests, SonarQube gate, review, merge gate
   persistence/   Checkpoint store and restart recovery
   reporting/     Event log and morning report
+  evidence/      Portable, offline-verifiable run capsules
 tests/           Broker, budget, crew, recovery, integration
 docs/            Architecture, security, contest evidence
 runs/            Timestamped unattended-run logs (added during the run)

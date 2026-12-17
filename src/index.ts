@@ -29,3 +29,5 @@ export type { LeanTraceProof, LeanTraceOptions } from "./verification/lean-trace
 export { mergeGate } from "./verification/merge-gate.ts";
 export { CheckpointStore } from "./persistence/checkpoints.ts";
 export { morningReport } from "./reporting/morning-report.ts";
+export { createEvidenceCapsule, verifyEvidenceCapsule } from "./evidence/capsule.ts";
+export type { CapsuleInput, CapsuleVerdict } from "./evidence/capsule.ts";
