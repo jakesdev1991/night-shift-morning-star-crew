@@ -23,6 +23,22 @@ export interface LedgerTraceSnapshot {
 }
 
 const GENESIS = "0".repeat(64);
+const MAX_TRACE_EVENTS = 50_000;
+
+function validAction(action: unknown): action is LedgerAction {
+  if (!action || typeof action !== "object") return false;
+  const candidate = action as Record<string, unknown>;
+  if (candidate.kind === "reserve") {
+    return typeof candidate.amount === "number" && Number.isSafeInteger(candidate.amount) && candidate.amount >= 0;
+  }
+  if (candidate.kind === "settle") {
+    return (
+      typeof candidate.charged === "number" && Number.isSafeInteger(candidate.charged) && candidate.charged >= 0 &&
+      typeof candidate.released === "number" && Number.isSafeInteger(candidate.released) && candidate.released >= 0
+    );
+  }
+  return false;
+}
 
 function hashFields(event: Omit<BudgetTraceEvent, "hash">): string {
   const canonical = JSON.stringify({
@@ -50,10 +66,37 @@ export function addTraceEvent(
 }
 
 export function verifyTraceChain(events: readonly BudgetTraceEvent[]): { valid: boolean; reason?: string } {
+  if (!Array.isArray(events)) return { valid: false, reason: "events is not an array" };
+  if (events.length > MAX_TRACE_EVENTS) return { valid: false, reason: `trace exceeds ${MAX_TRACE_EVENTS} events` };
   let previousHash = GENESIS;
   for (let i = 0; i < events.length; i++) {
     const event = events[i];
-    if (event.sequence !== i) return { valid: false, reason: `sequence mismatch at event ${i}` };
+    if (!event || typeof event !== "object") return { valid: false, reason: `invalid event at ${i}` };
+    if (!Number.isSafeInteger(event.sequence) || event.sequence !== i) return { valid: false, reason: `sequence mismatch at event ${i}` };
+    if (typeof event.at !== "string" || typeof event.reservationId !== "string" || typeof event.agentId !== "string") {
+      return { valid: false, reason: `invalid event metadata at ${i}` };
+    }
+    if (!/^[a-f0-9]{64}$/.test(event.previousHash) || !/^[a-f0-9]{64}$/.test(event.hash)) {
+      return { valid: false, reason: `invalid hash encoding at event ${i}` };
+    }
+    if (!validAction(event.tokens) || !validAction(event.usdMicros)) {
+      return { valid: false, reason: `invalid ledger action at event ${i}` };
+    }
+    if (!["legacy_snapshot", "reserve", "settle", "release", "reap"].includes(event.kind)) {
+      return { valid: false, reason: `invalid event kind at ${i}` };
+    }
+    if (event.kind === "reserve" || event.kind === "legacy_snapshot") {
+      if (event.tokens.kind !== "reserve" || event.usdMicros.kind !== "reserve") {
+        return { valid: false, reason: `reserve event has wrong action at ${i}` };
+      }
+    } else if (event.tokens.kind !== "settle" || event.usdMicros.kind !== "settle") {
+      return { valid: false, reason: `settlement event has wrong action at ${i}` };
+    }
+    if ((event.kind === "release" || event.kind === "reap") &&
+      (event.tokens.kind !== "settle" || event.tokens.charged !== 0 ||
+       event.usdMicros.kind !== "settle" || event.usdMicros.charged !== 0)) {
+      return { valid: false, reason: `release event charges usage at ${i}` };
+    }
     if (event.previousHash !== previousHash) return { valid: false, reason: `previous hash mismatch at event ${i}` };
     if (hashFields(event) !== event.hash) return { valid: false, reason: `event hash mismatch at event ${i}` };
     previousHash = event.hash;

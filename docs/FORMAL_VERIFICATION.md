@@ -13,8 +13,10 @@ code or formal assets change. It builds the upstream budget module with the
 pinned Lean/Mathlib toolchain, kernel-checks Night Shift's derived theorems,
 then runs `formal:smoke`: a real bounded TypeScript broker trace must replay
 successfully in Lean, and an over-reservation trace must fail the Lean proof
-obligation. It does not build the entire physics corpus for an unrelated
-TypeScript change.
+obligation. The first end-to-end trace replay job passed on this branch in
+[run 50186479267](https://github.com/jakesdev1991/night-shift-morning-star-crew/actions/runs/50186479267).
+It does not build the entire physics corpus for an unrelated TypeScript
+change.
 
 At runtime, `npm run broker:proof` replays the persisted hash-chained ledger
 from `NIGHT_SHIFT_STATE_FILE` using the installed upstream Lean project. It

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { SafetyBroker } from "../src/safety/broker.ts";
 import { renderLeanTrace, verifyTraceChain } from "../src/safety/ledger-trace.ts";
 
- test("budget trace is hash chained, persistent, and rendered as conservative Lean actions", async () => {
+test("budget trace is hash chained, persistent, and rendered as conservative Lean actions", async () => {
   const dir = await mkdtemp(join(tmpdir(), "night-shift-lean-trace-"));
   try {
     const stateFile = join(dir, "budget.json");
@@ -31,6 +31,15 @@ import { renderLeanTrace, verifyTraceChain } from "../src/safety/ledger-trace.ts
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("trace verifier rejects malformed actions and oversized histories without throwing", async () => {
+  const broker = new SafetyBroker({ maxTokens: 100, maxUsd: 1, maxRpm: 10 });
+  broker.budget.reserve(10, 0.1, "trace-test");
+  const events = structuredClone(broker.budget.traceSnapshot().events) as Array<Record<string, any>>;
+  events[0].tokens = { kind: "reserve", amount: Number.MAX_SAFE_INTEGER + 1 };
+  assert.equal(verifyTraceChain(events).valid, false);
+  assert.equal(verifyTraceChain(new Array(50_001)).valid, false);
 });
 
 test("tampering with persisted budget trace fails closed", async () => {

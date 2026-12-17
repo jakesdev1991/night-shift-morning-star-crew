@@ -27,8 +27,11 @@ explicitly excludes authentication, ticket ownership, concurrent storage,
 and rollback protection. The current TypeScript broker records actual
 reported overages after a call; it cannot reverse an external charge.
 
-We will only claim an end-to-end verified safety property after adding and
-testing a trace adapter/conformance suite that maps real broker transitions
-to the Lean model, and separately validating provider-side spend caps. The
-formal CI is a new independent proof layer—not a certification of the whole
-application.
+The first trace adapter now maps real broker reserve/settle/release/reap
+transitions to `CBwK.LedgerAction`; CI tests one accepted bounded trace and
+one over-reservation rejection. This is an executable, checked ledger trace,
+not a full refinement proof of the TypeScript implementation. Broader
+conformance coverage, external anchoring against whole-file rollback, and
+provider-side spend caps remain necessary before making end-to-end hard-spend
+claims. The formal CI is an independent proof layer—not a certification of
+the whole application.
