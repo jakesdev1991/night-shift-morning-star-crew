@@ -9,5 +9,5 @@ useDefault = true
 [[allowlists]]
 description = "SonarQube project key is a public identifier, not a secret"
 regexTarget = "line"
-paths = ["""sonar-project\.properties"""]
-regexes = ["""^sonar\.projectKey=""",]
+paths = ['''sonar-project\.properties''']
+regexes = ['''^sonar\.projectKey=''',]
