@@ -1,0 +1,127 @@
+# Night Shift: Morning Star Crew
+
+An autonomous engineering crew that works while you sleep — built for the
+[WeMakeDevs Night Shift hackathon](https://www.wemakedevs.org/hackathons/nightshift)
+(Dec 17–23, 2026). **Submissions close Dec 23, 2026 at 1:29 PM EST**
+(11:59 PM IST).
+
+The crew maintains this repository overnight: it reads SonarQube findings and
+failing tests, hands repairs to Tirion, and nothing merges until the
+SonarQube quality gate and the test suite both pass. You wake up to a
+morning report, not a surprise.
+
+## How it works
+
+- **Omega owns the crew.** Agents built on
+  [Future AGI Omega](https://github.com/future-agi/omega) plan, delegate,
+  review, and hand work to each other with explicit roles: architect,
+  investigator, implementer coordinator, adversarial reviewer, and recovery
+  supervisor.
+- **Tirion owns implementation.** [Sonar's Tirion](https://www.wemakedevs.org/hackathons/nightshift)
+  coding agent writes and repairs the actual project code, runs tools, and
+  produces the diffs and commits. Tirion is the main tool this project is
+  built with, from the first implementation commit onward.
+- **The safety broker owns the limits.** Every model request passes through
+  one broker that enforces a persistent token/spend budget with a hard stop,
+  a global requests-per-minute rate limit, reservations before calls, and a
+  kill switch. No unattended agent call happens before the broker is tested.
+- **SonarQube + tests own the merge decision.** A failed quality gate or a
+  red test suite blocks integration. No agent can vote itself past the gate.
+- **Checkpoints own recovery.** Progress is persisted after every step, so
+  the pull-the-plug test passes: kill the crew mid-job, restart it, and it
+  resumes from the last saved step without redoing finished work.
+- **The morning report owns the evidence.** Timestamped run logs, budget
+  usage, diffs, verification results, and an honest list of what failed.
+
+## Project rules
+
+1. **Broker first, supervised.** Tirion's first task is building the broker
+   itself, run manually supervised with a small cap. No unattended agent
+   calls before the broker and budget controller pass their tests.
+2. **SonarQube Cloud from day one.** This public repository is imported into
+   SonarQube Cloud, the quality gate is configured before feature work, and
+   `main` must produce a passing gate. A failed gate blocks merges.
+3. **Bring your own keys, env only.** Model access uses your own API keys,
+   supplied through environment variables (see `.env.example` for names
+   only). Keys are never committed, never logged, and never printed.
+   `.gitignore` and a secret-scan workflow guard every push.
+4. **Metered lanes get a meter and a hard stop.** Any model lane with a
+   quota or a bill runs through the broker's budget reservations and rate
+   limiter. When the budget is exhausted, work stops — it does not borrow
+   from another lane or silently continue.
+5. **Explicit staging.** Files are staged by name. No `git add .`, no
+   `git add -A`, ever — especially in a public repository.
+6. **Real code, visible history.** This project starts small and grows in
+   public. Development history is part of the demonstration: Tirion's
+   commits, Omega's handoffs, Sonar's verdicts, and the run logs are all
+   evidence, preserved as they happened.
+7. **The six-hour run is a milestone, not a stretch goal.** The crew runs
+   unattended for at least six hours overnight Dec 21–22, 2026, with a
+   timestamped log in `runs/`. Answering an agent mid-run counts as
+   touching it; the log must show nobody did.
+8. **Pull-the-plug is demonstrated, not claimed.** The demo stops the crew
+   mid-job and restarts it; recovery from checkpoint is shown, and judges
+   may repeat the test themselves.
+9. **Honest reporting.** The morning report lists what failed alongside
+   what succeeded. A run that admits its failures beats one that only
+   shows wins.
+10. **Other AI tools are disclosed.** Tirion is the main build tool. Any
+    other AI tool used during the hackathon is listed in this README.
+
+### AI tools used
+
+- Tirion (Sonar) — primary coding agent; writes and repairs project code.
+- Omega (Future AGI) — agent framework running the crew.
+- Muse (Meta) — planning, review, and repository skeleton setup assistance.
+
+## Timeline (EST)
+
+| Date | Milestone |
+| --- | --- |
+| Dec 17–19 | Repo created, SonarQube Cloud configured, broker built, Omega + Tirion integrated |
+| Dec 20 | Working end-to-end crew; fix integration failures |
+| Dec 21–22 overnight | Six-hour unattended run + interruption/recovery evidence |
+| Dec 22 | Morning report, demo rehearsal, retry if necessary |
+| Dec 23, 1:29 PM | Submission deadline |
+
+## Repository layout
+
+```
+src/
+  crew/          Omega agent roles, delegation, handoffs
+  execution/     Tirion CLI runner, workspace and git operations
+  safety/        Broker, rate limiter, budget, reservations, kill switch
+  verification/  Tests, SonarQube gate, review, merge gate
+  persistence/   Checkpoint store and restart recovery
+  reporting/     Event log and morning report
+tests/           Broker, budget, crew, recovery, integration
+docs/            Architecture, security, contest evidence
+runs/            Timestamped unattended-run logs (added during the run)
+```
+
+## Getting started
+
+Requires Node.js 22.18 or later.
+
+```bash
+npm install
+cp .env.example .env   # fill in your own keys; .env is gitignored
+npm test
+npm run build
+```
+
+Install the crew's tools:
+
+```bash
+npm install -g @future-agi/omega
+omega setup            # connect a model provider with your own key
+```
+
+Tirion is installed from the Tirion site and runs as a CLI subprocess
+(`tirion --prompt ...`) when the crew hands it a repair job.
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). Dependencies keep
+their own licenses. Model access is bring-your-own-key; each provider's
+terms govern its service, not this code.

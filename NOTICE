@@ -1,0 +1,12 @@
+Night Shift: Morning Star Crew
+Copyright 2026 Jacob See
+
+This product includes software developed for the WeMakeDevs Night Shift
+hackathon (Dec 17-23, 2026).
+
+Third-party components keep their own licenses, including:
+- Future AGI Omega (@future-agi/omega-core, @future-agi/omega-sdk,
+  @future-agi/omega-memory) - Apache-2.0
+- TypeScript and @types/node (development dependencies) - Apache-2.0 / MIT
+
+Model access is bring-your-own-key. Provider terms govern their services.
