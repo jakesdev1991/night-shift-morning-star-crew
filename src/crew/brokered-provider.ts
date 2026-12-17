@@ -15,10 +15,10 @@ import type { SafetyBroker } from "../safety/broker.ts";
  */
 
 export interface BrokeredProviderOptions {
-  /** USD per token when the provider reports no cost. Default 1e-6 ($1 / 1M tokens). */
+  /** Conservative USD/token estimate when the provider reports no cost. Default $20 / 1M tokens. */
   usdPerToken?: number;
-  /** Fallback estimate (tokens) when the provider reports no usage. */
-  fallbackTokens?: number;
+  /** Maximum output tokens enforced on each provider request. Default 1024. */
+  maxOutputTokens?: number;
 }
 
 function messageTextLength(request: ModelRequest): number {
@@ -40,8 +40,11 @@ function messageTextLength(request: ModelRequest): number {
 
 /** Rough input-token estimate: ~4 chars per token, plus tool schemas. */
 export function estimateRequestTokens(request: ModelRequest): number {
-  const toolChars = request.tools.reduce((sum, t) => sum + t.name.length + 32, 0);
-  return Math.max(1, Math.ceil((messageTextLength(request) + toolChars) / 4));
+  const toolChars = request.tools.reduce((sum, t) => sum + JSON.stringify(t).length, 0);
+  // A 2x safety factor counters the rough char/token heuristic. This is
+  // still an estimate, so production spend limits must also be set at the
+  // provider account / gateway when available.
+  return Math.max(1, Math.ceil(((messageTextLength(request) + toolChars) / 4) * 2));
 }
 
 function responseTokens(response: ModelResponse, fallback: number): number {
@@ -69,21 +72,27 @@ export function brokeredProvider(
   agentId: string,
   options: BrokeredProviderOptions = {},
 ): ModelProvider {
-  const usdPerToken = options.usdPerToken ?? 1e-6;
-  const fallbackTokens = options.fallbackTokens ?? 500;
+  const usdPerToken = options.usdPerToken ?? 20e-6;
+  const maxOutputTokens = options.maxOutputTokens ?? 1024;
+  if (!Number.isSafeInteger(maxOutputTokens) || maxOutputTokens < 1) {
+    throw new Error("maxOutputTokens must be a positive safe integer");
+  }
 
   return {
     ...inner,
     async generate(request: ModelRequest): Promise<ModelResponse> {
-      const estimateTokens = inner.countTokens
-        ? (await inner.countTokens(request)).inputTokens
-        : estimateRequestTokens(request);
-      const estimate = { tokens: estimateTokens, usd: estimateTokens * usdPerToken };
+      if (inner.honorsMaxOutputTokens !== true) {
+        throw new Error(`provider ${inner.id} does not declare output-token cap enforcement; refusing brokered call`);
+      }
+      const outputCap = Math.min(request.maxOutputTokens ?? maxOutputTokens, maxOutputTokens);
+      const inputEstimate = estimateRequestTokens(request);
+      const reserveTokens = inputEstimate + outputCap;
+      const estimate = { tokens: reserveTokens, usd: reserveTokens * usdPerToken };
       return broker.run(
         estimate,
         async () => {
-          const response = await inner.generate(request);
-          const actualTokens = responseTokens(response, fallbackTokens);
+          const response = await inner.generate({ ...request, maxOutputTokens: outputCap });
+          const actualTokens = responseTokens(response, reserveTokens);
           return {
             result: response,
             actualTokens,

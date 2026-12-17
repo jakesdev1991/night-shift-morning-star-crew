@@ -1,7 +1,9 @@
-import { agent, tool, type OmegaAgent } from "@future-agi/omega-core";
+import { agent, tool, type OmegaAgent, type OmegaAgentTool } from "@future-agi/omega-core";
 import { CREW_ROLES } from "./roles.ts";
-import { runTests } from "../verification/tests.ts";
+import { runTestsDetailed } from "../verification/tests.ts";
 import { captureDiff } from "../execution/workspace.ts";
+import { runTirion } from "../execution/tirion.ts";
+import type { SafetyBroker } from "../safety/broker.ts";
 
 /**
  * The five Omega crew agents, defined for real with instructions,
@@ -29,35 +31,57 @@ const INSTRUCTIONS: Record<string, string> = {
     "You are the investigator. Reproduce the SonarQube finding or failing test before any fix is attempted. " +
     "Use the run_tests tool to confirm the failure. Describe the exact reproduction, then hand off to the architect.",
   "implementer-coordinator":
-    "You are the implementer-coordinator. Hand the repair job to Tirion through the safety broker and capture its diff. " +
-    "Use the capture_diff tool to record what changed. Then hand off to the adversarial-reviewer.",
+    "You are the implementer-coordinator. You may call run_tirion only with a bounded repair prompt grounded in the approved plan; it requires human approval and gates the process launch. Known credential env vars are scrubbed, but per-request Tirion spend metering is not yet proven, so do not claim a hard spend guarantee. " +
+    "Afterward call capture_diff, report the diff summary, and hand off to the adversarial-reviewer. Never claim a change if the tool failed.",
   "adversarial-reviewer":
     "You are the adversarial-reviewer. Try to break the change; verify tests and the SonarQube gate, never trust the diff. " +
     "Use the run_tests tool to check the suite. List what you tried to break and what held. Then hand off to the recovery-supervisor.",
   "recovery-supervisor":
     "You are the recovery-supervisor. Checkpoint every step; on restart, resume without redoing finished work. " +
-    "Summarize completed steps, what remains, and budget usage. Then hand off to the architect for the next job.",
+    "Summarize completed steps, what remains, and budget usage. This is the terminal role for this job; do not request a handoff.",
 };
 
-export function createCrewTools(cwd: string) {
+export function createCrewTools(cwd: string, broker: SafetyBroker) {
   const runTestsTool = tool({
     name: "run_tests",
-    description: "Run the repository test suite in the crew workspace. Returns true when all tests pass.",
-    execute: async () => ({ passed: await runTests(cwd) }),
+    description: "Run the repository test suite in the crew workspace. Returns pass status and bounded failure diagnostics.",
+    execute: async () => {
+      const result = await runTestsDetailed(cwd);
+      return { passed: result.passed, exitCode: result.exitCode, summary: result.summary };
+    },
   });
   const captureDiffTool = tool({
     name: "capture_diff",
-    description: "Capture the working-tree diff produced so far, for verification. Returns the diff text.",
-    execute: async () => ({ diff: await captureDiff(cwd) }),
+    description: "Capture a bounded working-tree diff for verification (maximum 12,000 characters).",
+    execute: async () => ({ diff: (await captureDiff(cwd)).slice(0, 12_000) }),
   });
-  return { runTestsTool, captureDiffTool };
+  const runTirionTool = tool({
+    name: "run_tirion",
+    description: "Launch a bounded Tirion repair prompt in the workspace after explicit human approval and a broker reservation. Known credential env vars are scrubbed; Tirion per-request spend is not metered here. Fails closed if approval, Tirion, or budget is unavailable.",
+    annotations: {
+      destructive: true,
+      risk: "critical",
+      approval: { mode: "always", allowedDecisions: ["approve", "reject"], reason: "Tirion may modify workspace files and launch a subprocess" },
+      evidence: { required: true, kinds: ["command", "stdout", "stderr", "diff"], maxPreviewChars: 3000, redact: ["token", "password", "api_key"] },
+    },
+    mutating: true,
+    inputSchema: { prompt: "string" },
+    execute: async ({ prompt }) => {
+      if (typeof prompt !== "string" || prompt.length > 8000 || !prompt.trim()) {
+        throw new Error("prompt must be a non-empty string of at most 8000 characters");
+      }
+      const result = await runTirion(prompt, cwd, { broker, agentId: "implementer-coordinator" });
+      return { stdout: result.stdout.slice(-6000), stderr: result.stderr.slice(-3000) };
+    },
+  });
+  return { runTestsTool, captureDiffTool, runTirionTool };
 }
 
-export function createCrewAgents(providerId: string, cwd: string): OmegaAgent[] {
-  const { runTestsTool, captureDiffTool } = createCrewTools(cwd);
-  const toolsByRole: Record<string, ReturnType<typeof createCrewTools>[keyof ReturnType<typeof createCrewTools>][]> = {
+export function createCrewAgents(providerId: string, cwd: string, broker: SafetyBroker): OmegaAgent[] {
+  const { runTestsTool, captureDiffTool, runTirionTool } = createCrewTools(cwd, broker);
+  const toolsByRole: Record<string, OmegaAgentTool[]> = {
     investigator: [runTestsTool],
-    "implementer-coordinator": [captureDiffTool],
+    "implementer-coordinator": [runTirionTool, captureDiffTool],
     "adversarial-reviewer": [runTestsTool],
   };
 

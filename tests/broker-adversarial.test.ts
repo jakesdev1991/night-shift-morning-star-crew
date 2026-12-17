@@ -196,9 +196,14 @@ test("adversarial: tirion cannot spawn without the broker and gets no raw keys",
     NVIDIA_API_KEY: "nvapi-secret",
     OPENAI_API_KEY: "sk-secret",
     SONAR_TOKEN: "sonar-secret",
+    OMEGA_MODEL_API_KEY: "omega-secret",
+    GH_TOKEN: "github-secret",
+    TIRION_ACCESS_TOKEN: "tirion-secret",
   });
   assert.equal(scrubbed.PATH, "/usr/bin");
   for (const key of PROVIDER_ENV_KEYS) assert.equal(scrubbed[key], undefined, key);
+  assert.equal(scrubbed.GH_TOKEN, undefined);
+  assert.equal(scrubbed.TIRION_ACCESS_TOKEN, undefined);
 });
 
 test("adversarial: no source file calls a provider directly outside the broker", async () => {

@@ -16,9 +16,10 @@ export interface TirionEstimate {
 
 /**
  * Provider keys that must never reach a Tirion subprocess directly.
- * Tirion's model usage is accounted through the broker reservation that
- * gates the spawn; handing the raw keys to the child would let it call
- * providers outside the controlled boundary.
+ * The broker gates the process launch and known credential-like env vars
+ * are scrubbed. This does not meter Tirion's internal model requests;
+ * unattended execution is not approved until a supported per-call
+ * broker/proxy integration is verified.
  */
 export const PROVIDER_ENV_KEYS = [
   "NVIDIA_API_KEY",
@@ -28,19 +29,26 @@ export const PROVIDER_ENV_KEYS = [
   "GOOGLE_API_KEY",
   "OPENROUTER_API_KEY",
   "SONAR_TOKEN",
+  "OMEGA_MODEL_API_KEY",
 ] as const;
+
+const SENSITIVE_ENV_NAME = /(API[_-]?KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|AUTHORIZATION)/i;
 
 /** Copy of `env` with all provider keys removed. */
 export function scrubEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = { ...env };
-  for (const key of PROVIDER_ENV_KEYS) delete out[key];
+  for (const key of Object.keys(out)) {
+    if (PROVIDER_ENV_KEYS.includes(key as (typeof PROVIDER_ENV_KEYS)[number]) || SENSITIVE_ENV_NAME.test(key)) {
+      delete out[key];
+    }
+  }
   return out;
 }
 
 /**
- * Tirion runs as a real CLI subprocess, but only through the broker.
- * The broker reserves budget before the spawn and commits actuals after;
- * the child gets a scrubbed environment. Calling without a broker throws
+ * Tirion runs as a real CLI subprocess after a broker reservation; this
+ * process-level gate is not per-request spend metering. The child gets a
+ * scrubbed environment. Calling without a broker throws
  * unless the operator explicitly opts into supervised unbrokered mode
  * (`NIGHT_SHIFT_ALLOW_UNBROKERED_TIRION=1`), which is for manual,
  * supervised work only — never for unattended runs.
@@ -84,10 +92,15 @@ export async function runTirion(
     estimate,
     async () => {
       const { stdout, stderr } = await spawn();
-      // Tirion usage is estimated from output size until the CLI reports
-      // real usage; the reservation still bounds the spend.
-      const tokens = Math.ceil((stdout.length + stderr.length) / 4);
-      return { result: { stdout, stderr }, actualTokens: tokens, actualUsd: estimate.usd };
+      // The CLI does not expose verified per-request usage here. Charge
+      // the full reserved allowance rather than treating output bytes as
+      // usage. This is accounting for the launch allocation, NOT proof
+      // that Tirion's internal provider spend is metered or bounded.
+      return {
+        result: { stdout, stderr },
+        actualTokens: estimate.tokens,
+        actualUsd: estimate.usd,
+      };
     },
     options.agentId ?? "tirion",
   );

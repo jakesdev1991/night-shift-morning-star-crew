@@ -1,67 +1,71 @@
-# Live Omega crew
+# Omega crew integration
 
-The crew is now defined with real Omega `agent()` objects and executed
-through `runAgent` / `createOmega` from `@future-agi/omega-core`.
-Every active model provider is wrapped in `brokeredProvider`; the agents
-are given only the wrapper's provider id. The crew does not use Omega's
-`vendor:model` environment-based inference, because that would allow a
-provider call outside the safety broker.
+The five roles are real Omega `agent()` definitions, run by
+`@future-agi/omega-core` through `createOmega`/`app.run`. The app registers
+only a broker-wrapped provider; the crew never relies on Omega's
+`vendor:model` auto-inference path, which could bypass our broker.
 
-## Roles and tools
+## Roles, tools, and permissions
 
-| Role | Responsibility | Tools | Handoff targets |
+| Role | Responsibility | Tools | Allowed transitions |
 | --- | --- | --- | --- |
-| architect | Bounded plan + acceptance checks | — | investigator, implementer-coordinator |
 | investigator | Reproduce failure first | `run_tests` | architect |
-| implementer-coordinator | Tirion delegation boundary + diff capture | `capture_diff` | adversarial-reviewer |
-| adversarial-reviewer | Attempt to break fix; verify tests/gate | `run_tests` | recovery-supervisor |
-| recovery-supervisor | Checkpoint and resume | — | architect |
+| architect | Bounded plan and acceptance checks | — | investigator, implementer-coordinator |
+| implementer-coordinator | Run a bounded Tirion prompt through `runTirion({ broker })`, then inspect the diff | `run_tirion`, `capture_diff` | adversarial-reviewer |
+| adversarial-reviewer | Challenge the change and run tests | `run_tests` | recovery-supervisor |
+| recovery-supervisor | Summarize checkpoint, remaining work, and budget | — | architect (next job) |
 
-Tools are deliberately narrow. Tirion's actual execution is still
-separately gated by `runTirion({ broker })`; this Omega wiring does not
-silently pretend that Tirion is installed or that a repair was performed.
-The current implementer role can capture a diff, but cannot directly run
-arbitrary shell commands.
+`run_tests` returns bounded diagnostics instead of hiding failures.
+`capture_diff` truncates output to 12,000 characters. `run_tirion` is
+broker-gated and receives a scrubbed environment. If Tirion is unavailable,
+its tool call fails; the agent is instructed not to claim a repair occurred.
+This does **not** make Tirion's internal model calls independently metered:
+the runner currently gates a Tirion process invocation, but accurate
+per-request accounting requires a supported broker/proxy integration. Until
+that is proven, Tirion is not approved for unattended use. See
+`docs/BROKER.md` and `docs/CONTEST_READINESS.md`.
 
-## Local, keyless proof
+## Controller policy versus model handoff
 
-`createEchoProvider()` supports deterministic/offline wiring tests. It is
-not evidence of live reasoning. `npm test` includes an Omega execution
-test that proves an Omega provider call reaches the broker and that the
-kill switch blocks it. This is **implemented and tested**, not a live
-provider demonstration.
+A workflow is explicitly controller-sequenced:
 
-## Live run
+`investigator -> architect -> implementer-coordinator -> adversarial-reviewer -> recovery-supervisor`
 
-Set these environment variables locally (never commit them):
+The controller chooses each approved next role, validates that transition
+against `CREW_ROLES`, and checkpoints after each completed role. The model
+may request a handoff; a request conflicting with controller policy stops
+the workflow. The model does not get authority to route itself around the
+approved job plan. A missing model handoff does not silently grant new
+permissions: the controller's declared sequence remains the policy.
 
-```sh
-OMEGA_MODEL_PROVIDER_ID=gateway
-OMEGA_MODEL=your-model-id
-OMEGA_MODEL_BASE_URL=https://your-openai-compatible-endpoint/v1
-OMEGA_MODEL_API_KEY=your-key
-```
+Checkpoints are bound to the job and workspace fingerprint; a different job
+or inconsistent checkpoint fails closed rather than resuming unrelated work.
+Completed roles are skipped on restart. This covers workflow-level resume,
+not mid-model-call exactly-once semantics: if the process dies before the
+role checkpoint is atomically saved, that role can run again.
 
-Then run one supervised role:
+## Offline proof and live status
+
+`createEchoProvider()` is for deterministic wiring tests only. `npm test`
+proves Omega provider execution reaches the broker, the kill switch blocks
+calls, and a completed checkpoint resumes without repeating roles. This is
+**implemented and tested**; it is not evidence of live model reasoning or
+Tirion repair. No live provider run has been demonstrated.
+
+A live supervised run uses `OMEGA_MODEL_PROVIDER_ID`, `OMEGA_MODEL`,
+`OMEGA_MODEL_BASE_URL`, and `OMEGA_MODEL_API_KEY`, supplied in the local
+environment (never committed). Command:
 
 ```sh
 npm run crew:run -- architect "Plan a bounded fix for <finding>"
 ```
 
-The live call is metered through the persistent broker state
-(`runs/broker-state.json` by default). Configure a small
-`NIGHT_SHIFT_BUDGET_USD`, `NIGHT_SHIFT_BUDGET_TOKENS`, and per-agent
-caps before the first live call. Usage reported by the provider is
-committed; if usage is absent, the adapter uses a conservative token
-fallback. Cost is provider-reported when available, otherwise estimated
-at $1 per million tokens. This fallback is an estimate, not a vendor
-invoice; set conservative caps and check the vendor dashboard.
+The broker wrapper requires the provider to declare `honorsMaxOutputTokens`; otherwise it refuses calls. Each request gets a capped output length (default 1,024 tokens), and the broker reserves a conservative input estimate plus that output cap at a default $20/M-token estimate. Provider-reported cost/tokens take precedence at reconciliation. These estimates do not account for every vendor pricing tier and are not vendor billing guarantees; set provider-side hard spend limits too. Until route-specific cost behavior is verified, live execution remains supervised only.
 
-## Workflow and recovery
+## Remaining validation
 
-`runCrewWorkflow()` sequences the five role turns, validates each
-transition against `CREW_ROLES`, and optionally persists step outputs in
-`CheckpointStore` and timestamped events in `EventLog`. A restart loads
-finished steps and continues from the last result instead of re-running
-completed roles. This is **implemented**; full live workflow and
-pull-the-plug recovery are **not yet demonstrated**.
+- Prove provider output-token caps and pricing estimates against each supported route.
+- Add supported per-call Tirion metering or keep unattended Tirion disabled.
+- Exercise model-selected handoffs with a controllable provider test double.
+- Demonstrate the complete workflow with a live route, then kill/restart it
+  and capture evidence before claiming autonomous resilience.

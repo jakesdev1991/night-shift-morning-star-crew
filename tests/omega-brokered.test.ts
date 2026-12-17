@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { SafetyBroker } from "../src/safety/broker.ts";
 import { createEchoProvider, runCrewRole, createCrewApp, runCrewWorkflow } from "../src/crew/omega.ts";
+import { createCrewAgents } from "../src/crew/agents.ts";
 import { CREW_ROLES } from "../src/crew/roles.ts";
 
 async function withBroker<T>(fn: (broker: SafetyBroker) => Promise<T>): Promise<T> {
@@ -30,6 +31,13 @@ test("Omega crew roles are real agent definitions with explicit handoffs", async
     process.cwd(),
   );
   assert.equal(typeof app.run, "function");
+  const agents = createCrewAgents("echo", process.cwd(), new SafetyBroker({ maxTokens: 100, maxUsd: 1, maxRpm: 10 }));
+  const implementer = agents.find((a) => a.spec.id === "implementer-coordinator");
+  assert.deepEqual(implementer?.tools.map((t) => t.name), ["run_tirion", "capture_diff"]);
+  const tirionTool = implementer?.tools.find((t) => t.name === "run_tirion");
+  assert.equal(tirionTool?.annotations?.approval?.mode, "always");
+  assert.equal(tirionTool?.annotations?.risk, "critical");
+  assert.equal(tirionTool?.mutating, true);
   assert.deepEqual(CREW_ROLES.map((r) => r.name), [
     "architect",
     "investigator",
@@ -74,13 +82,23 @@ test("checkpointed Omega workflow resumes completed roles without repeating them
       const resumed = await runCrewWorkflow(
         broker,
         createEchoProvider(),
-        "This input is ignored when resuming.",
+        "Investigate a minimal test failure.",
         process.cwd(),
         options,
       );
       assert.equal(first.steps.length, 5);
       assert.deepEqual(resumed.completedSteps, first.completedSteps);
       assert.equal(broker.status().committedTokens, committed);
+      await assert.rejects(
+        runCrewWorkflow(
+          broker,
+          createEchoProvider(),
+          "A different repair job.",
+          process.cwd(),
+          options,
+        ),
+        /different job or workspace/,
+      );
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

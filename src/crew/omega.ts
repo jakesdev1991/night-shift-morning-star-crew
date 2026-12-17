@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   createOmega,
   echoModel,
@@ -77,6 +78,15 @@ function toCrewResult(role: string, output: RunOutput): CrewRunResult {
  * Run one crew role for real through Omega, with the provider wrapped
  * by the broker. Returns the agent's answer plus usage and handoff.
  */
+async function runRoleOnApp(app: OmegaApp, role: string, input: string): Promise<CrewRunResult> {
+  if (!CREW_ROLES.some((candidate) => candidate.name === role)) {
+    throw new Error(`unknown crew role: ${role}`);
+  }
+  // maxHandoffs: 0 surfaces a request without routing past controller policy.
+  const output = await app.run(role, input, { maxHandoffs: 0 });
+  return toCrewResult(role, output);
+}
+
 export async function runCrewRole(
   broker: SafetyBroker,
   innerProvider: ModelProvider,
@@ -84,15 +94,7 @@ export async function runCrewRole(
   input: string,
   cwd: string,
 ): Promise<CrewRunResult> {
-  const app = createCrewApp(broker, innerProvider, cwd);
-  if (!CREW_ROLES.some((candidate) => candidate.name === role)) {
-    throw new Error(`unknown crew role: ${role}`);
-  }
-  // Run in the registered multi-agent app. maxHandoffs: 0 makes Omega
-  // surface a handoff request without silently routing past our explicit
-  // checkpoint/transition validation in runCrewWorkflow.
-  const output = await app.run(role, input, { maxHandoffs: 0 });
-  return toCrewResult(role, output);
+  return runRoleOnApp(createCrewApp(broker, innerProvider, cwd), role, input);
 }
 
 /**
@@ -106,7 +108,7 @@ export function createCrewApp(
   innerProvider: ModelProvider,
   cwd: string,
 ): OmegaApp {
-  const agents = createCrewAgents(innerProvider.id, cwd);
+  const agents = createCrewAgents(innerProvider.id, cwd, broker);
   const provider = brokeredProvider(innerProvider, broker, "crew");
   return createOmega({ agents, providers: [provider], defaultAgent: "investigator" });
 }
@@ -114,7 +116,10 @@ export function createCrewApp(
 export interface WorkflowStepResult {
   role: string;
   content: string;
+  /** Omega's requested handoff, if one was returned. */
   handoff: string | null;
+  /** The controller-approved next role; this is policy-driven, not agent-selected. */
+  nextRole: string | null;
 }
 
 export interface WorkflowResult {
@@ -144,32 +149,49 @@ export async function runCrewWorkflow(
     "adversarial-reviewer",
     "recovery-supervisor",
   ];
+  const jobFingerprint = createHash("sha256").update(`${cwd}\0${job}`).digest("hex");
   const store = options.checkpointPath
-    ? new CheckpointStore<{ completedSteps: string[]; steps: WorkflowStepResult[] }>(options.checkpointPath)
+    ? new CheckpointStore<{ jobFingerprint: string; completedSteps: string[]; steps: WorkflowStepResult[] }>(options.checkpointPath)
     : null;
   const events = options.eventLogPath ? new EventLog(options.eventLogPath) : null;
 
   const checkpoint = store ? await store.load() : null;
+  if (checkpoint && checkpoint.state.jobFingerprint !== jobFingerprint) {
+    throw new Error("checkpoint belongs to a different job or workspace; refusing unsafe resume");
+  }
   const steps: WorkflowStepResult[] = checkpoint?.state.steps ?? [];
   const completedSteps: string[] = checkpoint?.state.completedSteps ?? [];
-  if (completedSteps.some((role, i) => order[i] !== role)) {
-    throw new Error("checkpoint does not match this workflow; refusing unsafe resume");
+  if (
+    completedSteps.length > order.length ||
+    completedSteps.some((role, i) => order[i] !== role) ||
+    steps.length !== completedSteps.length ||
+    steps.some((step, i) => step.role !== completedSteps[i] || step.nextRole !== (order[i + 1] ?? null))
+  ) {
+    throw new Error("checkpoint is inconsistent with this workflow; refusing unsafe resume");
   }
   let input = steps.at(-1)?.content ?? job;
+  const app = completedSteps.length < order.length ? createCrewApp(broker, innerProvider, cwd) : null;
 
   for (let i = completedSteps.length; i < order.length; i++) {
     const role = order[i];
-    const result = await runCrewRole(broker, innerProvider, role, input, cwd);
-    steps.push({ role, content: result.content, handoff: result.handoff });
-    completedSteps.push(role);
-    if (store) await store.save(role, { completedSteps: [...completedSteps], steps: [...steps] });
-    if (events) await events.log("crew.step", `${role} done`);
-    if (i < order.length - 1) {
-      const next = order[i + 1];
-      if (!canHandOff(role, next)) {
-        throw new Error(`invalid handoff: ${role} -> ${next}`);
-      }
+    const result = await runRoleOnApp(app!, role, input);
+    const next = order[i + 1] ?? null;
+    if (next && !canHandOff(role, next)) {
+      throw new Error(`controller policy has invalid transition: ${role} -> ${next}`);
     }
+    if (result.handoff && result.handoff !== next) {
+      throw new Error(`Omega requested ${role} -> ${result.handoff}, but controller policy requires ${next ?? "workflow completion"}`);
+    }
+    steps.push({ role, content: result.content, handoff: result.handoff, nextRole: next });
+    completedSteps.push(role);
+    if (store) {
+      await store.save(role, {
+        jobFingerprint,
+        completedSteps: [...completedSteps],
+        steps: [...steps],
+      });
+    }
+    if (events) await events.log("crew.step", `${role} done; controller next=${next ?? "complete"}`);
     input = result.content;
   }
 

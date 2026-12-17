@@ -21,7 +21,7 @@ Each claim gets its own evidence.
 | Dimension | Implemented | Tested | Demonstrated | Evidence / blocker |
 | --- | --- | --- | --- | --- |
 | 1. Real Omega integration (reason, plan, delegate, roles, handoffs) | Omega agents, narrow tools, `createOmega`/`app.run`, brokered provider, checkpointed workflow | 4 keyless Omega tests + full suite (28 tests) | No live provider demonstration | Live run still blocked on user-supplied provider key; real handoff quality and full workflow require live verification |
-| 2. Real Tirion execution (build, modify, commit, test, fix) | Brokered subprocess runner + env scrub | Spawn-gate + scrub tests | No | **Blocker:** Tirion CLI installed + first real repair job through the broker |
+| 2. Real Tirion execution (build, modify, commit, test, fix) | Process launch gated; known keys scrubbed; per-call metering not implemented | Spawn-gate + env-scrub tests only | No | **Safety blocker:** do not run unattended until Tirion internal calls are proven brokered and actual usage is metered |
 | 3. Hard safety boundary (rate, spend, concurrency, reservations, kill switch) | Yes — persistent broker | 11 adversarial tests, 24 total passing | `npm run broker:demo` all PASS Dec 17 | Done for this milestone; re-verify after crew wiring |
 | 4. Autonomous resilience (6h run, kill, restart, no repeat, no budget reset) | Checkpoint store + TTL reaping | Checkpoint + crash-recovery tests | No | Scheduled Dec 21–22; needs live crew first |
 | 5. Presentation (demo, architecture, SonarQube, history, honest report) | Docs + evidence table | CI (typecheck/test/build) | No | **Blocker:** SonarQube Cloud binding + passing gate on `main`; demo Dec 22 |
@@ -44,21 +44,22 @@ npm run broker:status
 - [ ] SonarQube gate status checked (once bound)
 - [ ] Highest-priority blocker named for the next work session
 
-## Highest-priority blockers (Dec 17 audit)
+## Highest-priority blockers (engineering-first audit)
 
-1. **SonarQube Cloud binding** — repo config and CI scan are prepared;
-   still needs Cloud project import, `SONAR_TOKEN` GitHub secret, and a
-   passing gate on `main`. See `docs/SONARQUBE.md`. This cannot be
-   completed from this sandbox because repository secret access returned
-   403 and no Sonar token is present.
-2. **Live Omega verification** — the agents and brokered `runAgent`
-   integration are implemented and keyless-tested. Set
-   `OMEGA_MODEL_API_KEY`, `OMEGA_MODEL_BASE_URL`, and `OMEGA_MODEL` (see
-   `docs/OMEGA.md`), then run a supervised call with a small budget.
-3. **Tirion CLI + first brokered repair job** — install Tirion, run one
-   real bounded repair through `runTirion({ broker })`, capture the diff,
-   verify with tests + gate. This remains blocked: `tirion` is not
-   installed in the sandbox.
-4. **End-to-end handoff/recovery demonstration** — run a live multi-role
-   job, interrupt it mid-step, restart from checkpoint, and verify no
-   completed role repeats and the broker budget does not reset.
+1. **Per-call spend enforcement** — Omega's broker wrapper currently uses
+   estimates when the provider does not report cost, and the broker records
+   overages only after a call. Establish conservative output caps and
+   provider-specific pricing/accounting; no unattended paid run until the
+   hard boundary is demonstrated.
+2. **Tirion isolation/metering** — current code gates process launch and
+   scrubs known keys, but does not prove Tirion's internal model calls pass
+   through the broker. Keep unattended Tirion disabled until a supported
+   integration is proven and tested.
+3. **Workflow semantics** — add deterministic-provider tests for accepted,
+   missing, and conflicting handoffs; validate failure paths, timeout,
+   cancellation, checkpoint corruption, and restart around in-flight steps.
+4. **Live evidence, later** — only after the internal safety and workflow
+   gates are complete should account binding, user-supplied keys, live
+   model verification, Tirion availability, or overnight runs be attempted.
+   Those steps remain explicitly pending and are not blockers for this
+   code-hardening pass.

@@ -1,10 +1,6 @@
 # Safety broker
 
-The broker is the single gateway for every model request. No unattended
-agent call happens before it, and no agent can bypass it. This document
-describes what is **implemented**, what is **tested**, and what still
-needs to be **demonstrated** — a passing build is not proof of autonomous
-operation, and each claim below names its own evidence.
+The broker is the single gateway for Omega `ModelProvider.generate()` calls that use the registered brokered provider. It also gates a Tirion process launch, but Tirion's internal requests are not yet individually metered or proven to use the broker. Therefore unattended Tirion is not approved. This document separates **implemented**, **tested**, and **demonstrated** evidence; a passing build is not proof of autonomous operation.
 
 ## Enforcement order
 
@@ -18,9 +14,8 @@ Every call goes through `SafetyBroker.run()` (`src/safety/broker.ts`):
 3. **Budget reservation** — `reserve()` checks the global hard stop AND
    the per-agent allocation cap before any provider is called. The
    reservation is persisted synchronously before the call starts.
-4. **Call** — the provider (or Tirion subprocess) runs.
-5. **Commit / release** — actual usage is committed and reconciled
-   against the reservation; on failure the reservation is released.
+4. **Call** — the broker-wrapped Omega provider runs. Tirion is currently a separate process-level gate, not a per-request metered provider route.
+5. **Commit / release** — provider-reported usage is committed where available; otherwise configured estimates are used. On failure the reservation is released. An estimate is not a vendor billing guarantee; overage is recorded truthfully but cannot undo a charge already made.
 
 `reserve()` is synchronous, so concurrent agents in one process serialize
 on it: two simultaneous reservations can never jointly exceed the
@@ -54,11 +49,15 @@ cannot leak or corrupt the reservation.
 
 `runTirion()` (`src/execution/tirion.ts`) requires a `SafetyBroker`
 unless the operator sets `NIGHT_SHIFT_ALLOW_UNBROKERED_TIRION=1` for
-supervised manual work. The Tirion subprocess always receives a scrubbed
-environment: provider keys and `SONAR_TOKEN` are removed
-(`PROVIDER_ENV_KEYS`, `scrubEnv()`), so Tirion cannot call a provider
-outside the reservation that gated its spawn. A test scans `src/` for
-direct provider imports outside the broker.
+supervised manual work. It removes known provider keys and `SONAR_TOKEN`
+from the child environment. This is a useful credential boundary, but it
+is **not proof** that Tirion's own authentication, service, or internal
+calls are controlled per request. The current reservation gates process
+launch only; estimated accounting cannot prove or enforce actual spend.
+Until a supported metering/proxy integration is implemented and tested,
+Tirion must remain supervised and must not be used for unattended work. A
+source scan only establishes that this repository has no direct provider
+SDK call outside the broker wrapper; it does not attest to a child process.
 
 ## Operator commands
 
@@ -80,7 +79,7 @@ npm run broker:demo      # adversarial scenarios, PASS/FAIL per check
 | Restart cannot reset spend/RPM/work | Yes | Adversarial test (budget + RPM + checkpoint) | Demo run Dec 17 |
 | Crash orphans reaped by TTL | Yes | Adversarial test + `broker:demo` | Demo run Dec 17 |
 | Kill switch blocks immediately | Yes | Adversarial test + `broker:demo` | Demo run Dec 17 |
-| Tirion cannot bypass the broker | Yes | Adversarial test (spawn gate + env scrub + source scan) | Manual review Dec 17 |
+| Tirion cannot bypass the broker | **Not established** — only process launch is gated and known env keys are scrubbed | Spawn-gate + env scrub tests, but no child-process metering proof | **Not demonstrated; unattended Tirion blocked** |
 | Six-hour unattended run | No | No | Scheduled Dec 21–22 |
 | Pull-the-plug with the live crew | Partial (checkpoint store) | Checkpoint test | Scheduled Dec 21–22 |
 | SonarQube gate passing on `main` | Workflow present | CI | Needs SonarQube Cloud binding |
