@@ -1,0 +1,121 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { SafetyBroker } from "../src/safety/broker.ts";
+import { createEchoProvider, runCrewRole, createCrewApp, runCrewWorkflow } from "../src/crew/omega.ts";
+import { createCrewAgents } from "../src/crew/agents.ts";
+import { CREW_ROLES } from "../src/crew/roles.ts";
+
+async function withBroker<T>(fn: (broker: SafetyBroker) => Promise<T>): Promise<T> {
+  const dir = await mkdtemp(join(tmpdir(), "omega-brokered-test-"));
+  try {
+    const broker = new SafetyBroker({
+      maxTokens: 20_000,
+      maxUsd: 1,
+      maxRpm: 100,
+      stateFile: join(dir, "broker.json"),
+      killSwitchFile: join(dir, "kill"),
+    });
+    return await fn(broker);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+test("Omega crew roles are real agent definitions with explicit handoffs", async () => {
+  const app = createCrewApp(
+    new SafetyBroker({ maxTokens: 100, maxUsd: 1, maxRpm: 10 }),
+    createEchoProvider(),
+    process.cwd(),
+  );
+  assert.equal(typeof app.run, "function");
+  const agents = createCrewAgents("echo", process.cwd(), new SafetyBroker({ maxTokens: 100, maxUsd: 1, maxRpm: 10 }));
+  const implementer = agents.find((a) => a.spec.id === "implementer-coordinator");
+  assert.deepEqual(implementer?.tools.map((t) => t.name), ["run_tirion", "capture_diff"]);
+  const tirionTool = implementer?.tools.find((t) => t.name === "run_tirion");
+  assert.equal(tirionTool?.annotations?.approval?.mode, "always");
+  assert.equal(tirionTool?.annotations?.risk, "critical");
+  assert.equal(tirionTool?.mutating, true);
+  assert.deepEqual(CREW_ROLES.map((r) => r.name), [
+    "architect",
+    "investigator",
+    "implementer-coordinator",
+    "adversarial-reviewer",
+    "recovery-supervisor",
+  ]);
+});
+
+test("runCrewRole executes Omega and meters its provider call through broker", async () => {
+  await withBroker(async (broker) => {
+    const result = await runCrewRole(
+      broker,
+      createEchoProvider(),
+      "architect",
+      "Plan a minimal fix for a failing test.",
+      process.cwd(),
+    );
+    assert.equal(result.role, "architect");
+    assert.match(result.content, /Plan a minimal fix/);
+    assert.ok(broker.status().committedTokens > 0);
+    assert.ok(broker.lastReconciliation);
+  });
+});
+
+test("checkpointed Omega workflow resumes completed roles without repeating them", async () => {
+  await withBroker(async (broker) => {
+    const dir = await mkdtemp(join(tmpdir(), "omega-checkpoint-test-"));
+    try {
+      const options = {
+        checkpointPath: join(dir, "checkpoint.json"),
+        eventLogPath: join(dir, "events.log"),
+      };
+      const first = await runCrewWorkflow(
+        broker,
+        createEchoProvider(),
+        "Investigate a minimal test failure.",
+        process.cwd(),
+        options,
+      );
+      const committed = broker.status().committedTokens;
+      const resumed = await runCrewWorkflow(
+        broker,
+        createEchoProvider(),
+        "Investigate a minimal test failure.",
+        process.cwd(),
+        options,
+      );
+      assert.equal(first.steps.length, 5);
+      assert.deepEqual(resumed.completedSteps, first.completedSteps);
+      assert.equal(broker.status().committedTokens, committed);
+      await assert.rejects(
+        runCrewWorkflow(
+          broker,
+          createEchoProvider(),
+          "A different repair job.",
+          process.cwd(),
+          options,
+        ),
+        /different job or workspace/,
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+test("Omega provider call is blocked by the broker kill switch", async () => {
+  await withBroker(async (broker) => {
+    process.env.NIGHT_SHIFT_KILL_SWITCH = "1";
+    try {
+      await assert.rejects(
+        runCrewRole(broker, createEchoProvider(), "architect", "Do work.", process.cwd()),
+        /kill switch engaged/,
+      );
+      assert.equal(broker.status().committedTokens, 0);
+    } finally {
+      delete process.env.NIGHT_SHIFT_KILL_SWITCH;
+    }
+  });
+});

@@ -1,0 +1,78 @@
+name: Formal budget safety (Lean 4)
+
+on:
+  push:
+    branches: [main, "arena/**"]
+    paths:
+      - "src/safety/**"
+      - "src/crew/brokered-provider.ts"
+      - "src/verification/lean-trace.ts"
+      - "src/cli.ts"
+      - "package.json"
+      - "package-lock.json"
+      - "tests/lean-trace.test.ts"
+      - "formal/**"
+      - ".github/workflows/formal-safety.yml"
+  pull_request:
+    paths:
+      - "src/safety/**"
+      - "src/crew/brokered-provider.ts"
+      - "src/verification/lean-trace.ts"
+      - "src/cli.ts"
+      - "package.json"
+      - "package-lock.json"
+      - "tests/lean-trace.test.ts"
+      - "formal/**"
+      - ".github/workflows/formal-safety.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: formal-budget-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lean-budget-proof:
+    name: Lean kernel-check of budget invariants
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Pin the user's proof repository to an immutable commit. Its Lean
+      # budget ledger is MIT-licensed (see formal/UPSTREAM.md).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: jakesdev1991/Omega_Theory_Everything
+          ref: 71b13268cd9333f8acf4b6f55d9e1129a2d874b8
+          path: formal/upstream
+
+      - uses: leanprover/lean-action@fe408643ea7367d8c0404a8be3975bb145f5fb64 # v1
+        with:
+          lake-package-directory: formal/upstream/lean_proofs
+          auto-config: false
+          use-github-cache: true
+          use-mathlib-cache: true
+          build: true
+          build-args: "CBwK_Budget_Pacer"
+          test: false
+          lint: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Kernel-check Night Shift specializations
+        working-directory: formal/upstream/lean_proofs
+        run: |
+          cp "$GITHUB_WORKSPACE/formal/NightShiftBudget.lean" ./NightShiftBudget.lean
+          lake env lean NightShiftBudget.lean
+
+      - name: Replay safe and over-budget broker traces in Lean
+        run: npm run formal:smoke
+        env:
+          NIGHT_SHIFT_FORMAL_PROJECT_DIR: ${{ github.workspace }}/formal/upstream/lean_proofs

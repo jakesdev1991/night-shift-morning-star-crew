@@ -1,0 +1,71 @@
+# Omega crew integration
+
+The five roles are real Omega `agent()` definitions, run by
+`@future-agi/omega-core` through `createOmega`/`app.run`. The app registers
+only a broker-wrapped provider; the crew never relies on Omega's
+`vendor:model` auto-inference path, which could bypass our broker.
+
+## Roles, tools, and permissions
+
+| Role | Responsibility | Tools | Allowed transitions |
+| --- | --- | --- | --- |
+| investigator | Reproduce failure first | `run_tests` | architect |
+| architect | Bounded plan and acceptance checks | — | investigator, implementer-coordinator |
+| implementer-coordinator | Run a bounded Tirion prompt through `runTirion({ broker })`, then inspect the diff | `run_tirion`, `capture_diff` | adversarial-reviewer |
+| adversarial-reviewer | Challenge the change and run tests | `run_tests` | recovery-supervisor |
+| recovery-supervisor | Summarize checkpoint, remaining work, and budget | — | architect (next job) |
+
+`run_tests` returns bounded diagnostics instead of hiding failures.
+`capture_diff` truncates output to 12,000 characters. `run_tirion` is
+broker-gated and receives a scrubbed environment. If Tirion is unavailable,
+its tool call fails; the agent is instructed not to claim a repair occurred.
+This does **not** make Tirion's internal model calls independently metered:
+the runner currently gates a Tirion process invocation, but accurate
+per-request accounting requires a supported broker/proxy integration. Until
+that is proven, Tirion is not approved for unattended use. See
+`docs/BROKER.md` and `docs/CONTEST_READINESS.md`.
+
+## Controller policy versus model handoff
+
+A workflow is explicitly controller-sequenced:
+
+`investigator -> architect -> implementer-coordinator -> adversarial-reviewer -> recovery-supervisor`
+
+The controller chooses each approved next role, validates that transition
+against `CREW_ROLES`, and checkpoints after each completed role. The model
+may request a handoff; a request conflicting with controller policy stops
+the workflow. The model does not get authority to route itself around the
+approved job plan. A missing model handoff does not silently grant new
+permissions: the controller's declared sequence remains the policy.
+
+Checkpoints are bound to the job and workspace fingerprint; a different job
+or inconsistent checkpoint fails closed rather than resuming unrelated work.
+Completed roles are skipped on restart. This covers workflow-level resume,
+not mid-model-call exactly-once semantics: if the process dies before the
+role checkpoint is atomically saved, that role can run again.
+
+## Offline proof and live status
+
+`createEchoProvider()` is for deterministic wiring tests only. `npm test`
+proves Omega provider execution reaches the broker, the kill switch blocks
+calls, and a completed checkpoint resumes without repeating roles. This is
+**implemented and tested**; it is not evidence of live model reasoning or
+Tirion repair. No live provider run has been demonstrated.
+
+A live supervised run uses `OMEGA_MODEL_PROVIDER_ID`, `OMEGA_MODEL`,
+`OMEGA_MODEL_BASE_URL`, and `OMEGA_MODEL_API_KEY`, supplied in the local
+environment (never committed). Command:
+
+```sh
+npm run crew:run -- architect "Plan a bounded fix for <finding>"
+```
+
+The broker wrapper requires the provider to declare `honorsMaxOutputTokens`; otherwise it refuses calls. Each request gets a capped output length (default 1,024 tokens), and the broker reserves a conservative input estimate plus that output cap at a default $20/M-token estimate. Provider-reported cost/tokens take precedence at reconciliation. These estimates do not account for every vendor pricing tier and are not vendor billing guarantees; set provider-side hard spend limits too. Until route-specific cost behavior is verified, live execution remains supervised only.
+
+## Remaining validation
+
+- Prove provider output-token caps and pricing estimates against each supported route.
+- Add supported per-call Tirion metering or keep unattended Tirion disabled.
+- Exercise model-selected handoffs with a controllable provider test double.
+- Demonstrate the complete workflow with a live route, then kill/restart it
+  and capture evidence before claiming autonomous resilience.

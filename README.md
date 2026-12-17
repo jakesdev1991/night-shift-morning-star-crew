@@ -10,6 +10,15 @@ failing tests, hands repairs to Tirion, and nothing merges until the
 SonarQube quality gate and the test suite both pass. You wake up to a
 morning report, not a surprise.
 
+> **Current implementation status:** the repository has the persistent
+> broker, Omega role wiring, checkpointed controller workflow, and offline
+> tests. It has not yet demonstrated live Omega execution, a broker-metered
+> Tirion repair, a passing SonarQube Cloud gate, or an unattended overnight
+> run. The sections below describe the intended system; see
+> [`docs/CONTEST_READINESS.md`](docs/CONTEST_READINESS.md) for the
+> implemented / tested / demonstrated split. We will not label simulations
+> or model-level Lean proofs as live autonomous-operation evidence.
+
 ## How it works
 
 - **Omega owns the crew.** Agents built on
@@ -27,11 +36,28 @@ morning report, not a surprise.
   kill switch. No unattended agent call happens before the broker is tested.
 - **SonarQube + tests own the merge decision.** A failed quality gate or a
   red test suite blocks integration. No agent can vote itself past the gate.
-- **Checkpoints own recovery.** Progress is persisted after every step, so
-  the pull-the-plug test passes: kill the crew mid-job, restart it, and it
-  resumes from the last saved step without redoing finished work.
+- **Checkpoints own recovery.** Completed controller steps are persisted
+  and skipped after restart. This is tested offline; interruption during an
+  in-flight model call and the six-hour unattended pull-the-plug run are not
+  yet demonstrated.
 - **The morning report owns the evidence.** Timestamped run logs, budget
   usage, diffs, verification results, and an honest list of what failed.
+- **Lean checks the accounting model.** We pin the budget ledger from
+  [`Omega_Theory_Everything`](https://github.com/jakesdev1991/Omega_Theory_Everything)
+  and kernel-check capacity-conservation theorems in a focused Lean 4 CI
+  job. Budget transitions now form a hash-chained journal; CI replays both
+  a bounded trace and an over-reservation trace in Lean. This proves the
+  recorded trace fits the abstract ledger—not the TypeScript implementation
+  or a provider invoice—and a hash chain alone cannot stop whole-file
+  rollback. See [`docs/FORMAL_VERIFICATION.md`](docs/FORMAL_VERIFICATION.md).
+
+## Portable evidence capsules
+
+Package a provider-neutral run record with explicit acceptance criteria,
+verdict, timeline, and hashed artifacts for offline review. Try
+`npm run capsule:demo`; see [capsule format and trust limits](docs/EVIDENCE_CAPSULES.md).
+Capsule hashes detect artifact changes, but do not authenticate a manifest or
+prove recorded events happened.
 
 ## Project rules
 
@@ -94,6 +120,7 @@ src/
   verification/  Tests, SonarQube gate, review, merge gate
   persistence/   Checkpoint store and restart recovery
   reporting/     Event log and morning report
+  evidence/      Portable, offline-verifiable run capsules
 tests/           Broker, budget, crew, recovery, integration
 docs/            Architecture, security, contest evidence
 runs/            Timestamped unattended-run logs (added during the run)
