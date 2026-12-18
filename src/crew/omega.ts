@@ -14,6 +14,7 @@ import { brokeredProvider } from "./brokered-provider.ts";
 import type { SafetyBroker } from "../safety/broker.ts";
 import { CheckpointStore } from "../persistence/checkpoints.ts";
 import { EventLog } from "../reporting/events.ts";
+import { isContestApprovedNimModel } from "./provider-policy.ts";
 
 /**
  * Omega crew wiring. Agents are real `agent()` definitions run on
@@ -35,14 +36,30 @@ export function createEchoProvider(): ModelProvider {
   return echoModel("echo");
 }
 
-/**
- * Real provider from `OMEGA_MODEL_*` env vars (see `.env.example`).
- * Point it at any OpenAI-compatible endpoint (NVIDIA, OpenRouter, …)
- * with your own key. The returned provider is still wrapped by
- * `brokeredProvider` before any agent runs.
- */
+/** NVIDIA NIM only. The model must be explicitly listed in NIGHT_SHIFT_ALLOWED_MODELS. */
 export function createGatewayProvider(env: NodeJS.ProcessEnv = process.env): ModelProvider {
-  return gatewayModel({ env });
+  let endpoint: URL;
+  try { endpoint = new URL(env.OMEGA_MODEL_BASE_URL ?? ""); } catch {
+    throw new Error("production provider must use https://integrate.api.nvidia.com/v1");
+  }
+  if (endpoint.origin !== "https://integrate.api.nvidia.com" || endpoint.pathname.replace(/\/$/, "") !== "/v1") {
+    throw new Error("production provider must use https://integrate.api.nvidia.com/v1");
+  }
+  const model = env.OMEGA_MODEL?.trim();
+  const allowedModels = (env.NIGHT_SHIFT_ALLOWED_MODELS ?? "").split(",").map((item) => item.trim()).filter(Boolean);
+  if (!model || !isContestApprovedNimModel(model) || !allowedModels.includes(model)) {
+    throw new Error("OMEGA_MODEL must be contest-approved and exactly match an entry in NIGHT_SHIFT_ALLOWED_MODELS");
+  }
+  const apiKey = env.NVIDIA_NIM_API_KEY;
+  if (!apiKey) throw new Error("NVIDIA_NIM_API_KEY is required (value is never logged)");
+  const providerEnv: NodeJS.ProcessEnv = {
+    ...env,
+    OMEGA_MODEL_PROVIDER_ID: "nvidia-nim",
+    OMEGA_MODEL: model,
+    OMEGA_MODEL_BASE_URL: endpoint.toString().replace(/\/$/, ""),
+    OMEGA_MODEL_API_KEY: apiKey,
+  };
+  return gatewayModel({ env: providerEnv });
 }
 
 export interface CrewRunResult {

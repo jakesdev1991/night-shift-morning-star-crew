@@ -101,16 +101,16 @@ test("adversarial: restart cannot reset spending, RPM, or completed work", async
   await store.save("investigate", { completedSteps: ["triage", "investigate"] });
 
   // Simulate restart: brand-new instances on the same files.
-  const b2 = new SafetyBroker({ maxTokens: 1000, maxUsd: 1, maxRpm: 2, stateFile });
+  const b2 = new SafetyBroker({ maxTokens: 1000, maxUsd: 1, maxRpm: 2, stateFile, maxRateQueueLength: 0 });
   assert.equal(b2.budget.snapshot().committedTokens, 500);
-  // RPM window survived: 2 hits in the last minute, so the next call blocks.
+  // RPM window survived. This operator configured no waiting queue, so the next call blocks immediately.
   await assert.rejects(
     b2.run({ tokens: 10, usd: 0.01 }, async () => ({
       result: "c",
       actualTokens: 10,
       actualUsd: 0.01,
     })),
-    /rate limit/,
+    /queue full/,
   );
   const checkpoint = await store.load();
   assert.deepEqual(checkpoint?.state.completedSteps, ["triage", "investigate"]);

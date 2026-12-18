@@ -52,9 +52,16 @@ calls, and a completed checkpoint resumes without repeating roles. This is
 **implemented and tested**; it is not evidence of live model reasoning or
 Tirion repair. No live provider run has been demonstrated.
 
-A live supervised run uses `OMEGA_MODEL_PROVIDER_ID`, `OMEGA_MODEL`,
-`OMEGA_MODEL_BASE_URL`, and `OMEGA_MODEL_API_KEY`, supplied in the local
-environment (never committed). Command:
+A live supervised run is restricted to NVIDIA NIM at
+`https://integrate.api.nvidia.com/v1`. Supply `NVIDIA_NIM_API_KEY`,
+`OMEGA_MODEL`, and an exact comma-separated `NIGHT_SHIFT_ALLOWED_MODELS`
+allowlist in the local environment (never committed). The contest policy
+contains disabled OpenAI, Anthropic, Gemini-compatible, and OpenRouter
+profiles for future extension, but only NVIDIA NIM is implemented and enabled.
+Unlisted model IDs are rejected before provider construction. Do not enable
+or use alternate providers during the contest run; any external AI tools used
+for development must be disclosed in the README as required by contest rules.
+Command:
 
 ```sh
 npm run crew:run -- architect "Plan a bounded fix for <finding>"

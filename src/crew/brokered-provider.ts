@@ -100,6 +100,7 @@ export function brokeredProvider(
           };
         },
         request.agent.id || agentId,
+        { signal: request.signal },
       );
     },
   };
