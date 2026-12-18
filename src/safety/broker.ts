@@ -15,6 +15,7 @@ export interface BrokerConfig {
   now?: () => number;
   maxRateQueueLength?: number;
   rateQueueTimeoutMs?: number;
+  preflight?: () => Promise<boolean>;
 }
 
 export interface ModelCallEstimate {
@@ -50,12 +51,14 @@ export class SafetyBroker {
   private readonly stateFile?: string;
   private readonly maxRateQueueLength: number;
   private readonly rateQueueTimeoutMs: number;
+  private readonly preflight?: () => Promise<boolean>;
 
   constructor(config: BrokerConfig) {
     this.stateFile = config.stateFile;
     this.killSwitchFile = config.killSwitchFile;
     this.maxRateQueueLength = config.maxRateQueueLength ?? 32;
     this.rateQueueTimeoutMs = config.rateQueueTimeoutMs ?? 120_000;
+    this.preflight = config.preflight;
     this.budget = new BudgetController({
       maxTokens: config.maxTokens,
       maxUsd: config.maxUsd,
@@ -103,6 +106,9 @@ export class SafetyBroker {
   ): Promise<T> {
     if (killSwitchEngaged(process.env, this.killSwitchFile)) {
       throw new Error("kill switch engaged: model calls stopped");
+    }
+    if (this.preflight && !(await this.preflight())) {
+      throw new Error("preflight failed: model call refused");
     }
     await this.limiter.acquire({
       maxQueueLength: this.maxRateQueueLength,
