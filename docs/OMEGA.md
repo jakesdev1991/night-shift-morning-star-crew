@@ -52,9 +52,11 @@ calls, and a completed checkpoint resumes without repeating roles. This is
 **implemented and tested**; it is not evidence of live model reasoning or
 Tirion repair. No live provider run has been demonstrated.
 
-A live supervised run uses `OMEGA_MODEL_PROVIDER_ID`, `OMEGA_MODEL`,
-`OMEGA_MODEL_BASE_URL`, and `OMEGA_MODEL_API_KEY`, supplied in the local
-environment (never committed). Command:
+A live supervised run is restricted to NVIDIA NIM at
+`https://integrate.api.nvidia.com/v1`. Supply `NVIDIA_NIM_API_KEY`,
+`OMEGA_MODEL`, and an exact comma-separated `NIGHT_SHIFT_ALLOWED_MODELS`
+allowlist in the local environment (never committed). Other compatible
+providers and unlisted model IDs are rejected before a call. Command:
 
 ```sh
 npm run crew:run -- architect "Plan a bounded fix for <finding>"

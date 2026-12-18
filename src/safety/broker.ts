@@ -13,6 +13,8 @@ export interface BrokerConfig {
   perAgentMaxUsd?: number;
   killSwitchFile?: string;
   now?: () => number;
+  maxRateQueueLength?: number;
+  rateQueueTimeoutMs?: number;
 }
 
 export interface ModelCallEstimate {
@@ -46,10 +48,14 @@ export class SafetyBroker {
   readonly limiter: RateLimiter;
   private readonly killSwitchFile?: string;
   private readonly stateFile?: string;
+  private readonly maxRateQueueLength: number;
+  private readonly rateQueueTimeoutMs: number;
 
   constructor(config: BrokerConfig) {
     this.stateFile = config.stateFile;
     this.killSwitchFile = config.killSwitchFile;
+    this.maxRateQueueLength = config.maxRateQueueLength ?? 32;
+    this.rateQueueTimeoutMs = config.rateQueueTimeoutMs ?? 120_000;
     this.budget = new BudgetController({
       maxTokens: config.maxTokens,
       maxUsd: config.maxUsd,
@@ -84,6 +90,8 @@ export class SafetyBroker {
         ? num(env.NIGHT_SHIFT_PER_AGENT_USD, 0)
         : undefined,
       killSwitchFile: env.NIGHT_SHIFT_KILL_SWITCH_FILE ?? undefined,
+      maxRateQueueLength: num(env.NIGHT_SHIFT_RATE_QUEUE_LENGTH, 32),
+      rateQueueTimeoutMs: num(env.NIGHT_SHIFT_RATE_QUEUE_TIMEOUT_MS, 120_000),
     });
   }
 
@@ -91,12 +99,18 @@ export class SafetyBroker {
     estimate: ModelCallEstimate,
     call: () => Promise<{ result: T; actualTokens: number; actualUsd: number }>,
     agentId = "default",
+    options: { signal?: AbortSignal } = {},
   ): Promise<T> {
     if (killSwitchEngaged(process.env, this.killSwitchFile)) {
       throw new Error("kill switch engaged: model calls stopped");
     }
-    if (!this.limiter.tryAcquire()) {
-      throw new Error(`rate limit: retry after ${this.limiter.retryAfterMs()}ms`);
+    await this.limiter.acquire({
+      maxQueueLength: this.maxRateQueueLength,
+      timeoutMs: this.rateQueueTimeoutMs,
+      signal: options.signal,
+    });
+    if (killSwitchEngaged(process.env, this.killSwitchFile)) {
+      throw new Error("kill switch engaged while queued: model call stopped");
     }
     const reservation = this.budget.reserve(estimate.tokens, estimate.usd, agentId);
     try {

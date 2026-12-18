@@ -10,7 +10,10 @@ Every call goes through `SafetyBroker.run()` (`src/safety/broker.ts`):
    Checked on every call with no caching, so engaging it blocks a live
    broker immediately and survives a restart.
 2. **Rate limit** — one global sliding-window RPM limiter for the whole
-   crew. Hits are persisted, so a restart does not grant a fresh minute.
+   process. Calls wait in a bounded queue (default max 32, timeout 120s);
+   callers may cancel while queued. Hits are persisted, so a restart does
+   not grant a fresh minute. The queue and state file are not coordinated
+   across multiple processes; run one broker owner per state file.
 3. **Budget reservation** — `reserve()` checks the global hard stop AND
    the per-agent allocation cap before any provider is called. The
    reservation is persisted synchronously before the call starts.

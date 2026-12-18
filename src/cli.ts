@@ -96,8 +96,8 @@ async function runCrew(): Promise<void> {
   const role = process.argv[3];
   const job = process.argv.slice(4).join(" ");
   if (!role || !job) throw new Error("usage: npm run crew:run -- <role> <job>");
-  if (!process.env.OMEGA_MODEL_API_KEY || !process.env.OMEGA_MODEL_BASE_URL) {
-    throw new Error("live Omega needs OMEGA_MODEL_API_KEY and OMEGA_MODEL_BASE_URL (values are never printed)");
+  if (!process.env.NVIDIA_NIM_API_KEY || !process.env.OMEGA_MODEL_BASE_URL || !process.env.OMEGA_MODEL || !process.env.NIGHT_SHIFT_ALLOWED_MODELS) {
+    throw new Error("live Omega needs NVIDIA_NIM_API_KEY, OMEGA_MODEL_BASE_URL, OMEGA_MODEL, and NIGHT_SHIFT_ALLOWED_MODELS (values are never printed)");
   }
   const { createGatewayProvider, runCrewRole } = await import("./crew/omega.ts");
   const b = broker();
