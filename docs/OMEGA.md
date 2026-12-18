@@ -55,8 +55,13 @@ Tirion repair. No live provider run has been demonstrated.
 A live supervised run is restricted to NVIDIA NIM at
 `https://integrate.api.nvidia.com/v1`. Supply `NVIDIA_NIM_API_KEY`,
 `OMEGA_MODEL`, and an exact comma-separated `NIGHT_SHIFT_ALLOWED_MODELS`
-allowlist in the local environment (never committed). Other compatible
-providers and unlisted model IDs are rejected before a call. Command:
+allowlist in the local environment (never committed). The contest policy
+contains disabled OpenAI, Anthropic, Gemini-compatible, and OpenRouter
+profiles for future extension, but only NVIDIA NIM is implemented and enabled.
+Unlisted model IDs are rejected before provider construction. Do not enable
+or use alternate providers during the contest run; any external AI tools used
+for development must be disclosed in the README as required by contest rules.
+Command:
 
 ```sh
 npm run crew:run -- architect "Plan a bounded fix for <finding>"

@@ -14,6 +14,7 @@ import { brokeredProvider } from "./brokered-provider.ts";
 import type { SafetyBroker } from "../safety/broker.ts";
 import { CheckpointStore } from "../persistence/checkpoints.ts";
 import { EventLog } from "../reporting/events.ts";
+import { isContestApprovedNimModel } from "./provider-policy.ts";
 
 /**
  * Omega crew wiring. Agents are real `agent()` definitions run on
@@ -46,8 +47,8 @@ export function createGatewayProvider(env: NodeJS.ProcessEnv = process.env): Mod
   }
   const model = env.OMEGA_MODEL?.trim();
   const allowedModels = (env.NIGHT_SHIFT_ALLOWED_MODELS ?? "").split(",").map((item) => item.trim()).filter(Boolean);
-  if (!model || allowedModels.length === 0 || !allowedModels.includes(model)) {
-    throw new Error("OMEGA_MODEL must exactly match an entry in NIGHT_SHIFT_ALLOWED_MODELS");
+  if (!model || !isContestApprovedNimModel(model) || !allowedModels.includes(model)) {
+    throw new Error("OMEGA_MODEL must be contest-approved and exactly match an entry in NIGHT_SHIFT_ALLOWED_MODELS");
   }
   const apiKey = env.NVIDIA_NIM_API_KEY;
   if (!apiKey) throw new Error("NVIDIA_NIM_API_KEY is required (value is never logged)");
