@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { SafetyBroker } from "../src/safety/broker.ts";
 import { createEchoProvider, runCrewRole, createCrewApp, runCrewWorkflow } from "../src/crew/omega.ts";
 import { createCrewAgents } from "../src/crew/agents.ts";
+import { brokeredProvider } from "../src/crew/brokered-provider.ts";
 import { CREW_ROLES } from "../src/crew/roles.ts";
 
 async function withBroker<T>(fn: (broker: SafetyBroker) => Promise<T>): Promise<T> {
@@ -117,5 +118,23 @@ test("Omega provider call is blocked by the broker kill switch", async () => {
     } finally {
       delete process.env.NIGHT_SHIFT_KILL_SWITCH;
     }
+  });
+});
+
+test("brokered provider omits inner stream so live calls cannot bypass meter", async () => {
+  await withBroker(async (broker) => {
+    let streamCalls = 0;
+    const inner: any = {
+      id: "fake",
+      honorsMaxOutputTokens: true,
+      async generate() { return { content: "ok", usage: { totalTokens: 10 } }; },
+      async *stream() { streamCalls++; yield { type: "text", text: "bypass" }; },
+    };
+    const wrapped: any = brokeredProvider(inner, broker, "test");
+    assert.equal(wrapped.stream, undefined);
+    const response = await wrapped.generate({ messages: [{ role: "user", content: "hi" }], tools: [], agent: { id: "test" } });
+    assert.equal(response.content, "ok");
+    assert.equal(streamCalls, 0);
+    assert.equal(broker.status().committedTokens, 10);
   });
 });
