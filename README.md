@@ -12,12 +12,36 @@ morning report, not a surprise.
 
 > **Current implementation status:** the repository has the persistent
 > broker, Omega role wiring, checkpointed controller workflow, and offline
-> tests. It has not yet demonstrated live Omega execution, a broker-metered
-> Tirion repair, a passing SonarQube Cloud gate, or an unattended overnight
-> run. The sections below describe the intended system; see
+> tests. Live Omega crew execution and a small supervised Tirion build on
+> Nemotron 550B are demonstrated; a passing SonarQube Cloud gate and an
+> unattended overnight run are not yet demonstrated. The sections below describe the intended system; see
 > [`docs/CONTEST_READINESS.md`](docs/CONTEST_READINESS.md) for the
 > implemented / tested / demonstrated split. We will not label simulations
 > or model-level Lean proofs as live autonomous-operation evidence.
+
+## Goals
+
+Win **Best use of both tools** at Night Shift by proving, in public, that an
+autonomous crew can be trusted overnight:
+
+1. **Omega crew, Tirion hands, Sonar judge.** Omega agents plan, delegate,
+   and review; Tirion writes and repairs the actual code; the SonarQube
+   quality gate plus the test suite decide what merges. No agent votes
+   itself past the gate.
+2. **Enforceable limits.** Every model request passes through the safety
+   broker: persistent budget with a hard stop, global rate limit,
+   reservations before calls, and a kill switch. When the budget is gone,
+   work stops.
+3. **Six hours unattended.** The crew runs on its own for at least six
+   hours overnight Dec 21-22, 2026, with a timestamped log in runs/
+   showing nobody touched it.
+4. **Pull-the-plug recovery.** Kill the crew mid-job, restart it, and it
+   resumes from its last checkpoint without redoing finished work.
+5. **An honest morning report.** What changed, what it cost, what passed,
+   and what failed.
+6. **Deadline.** Submitted before **Dec 23, 2026 at 1:29 PM EST**
+   (11:59 PM IST), with the public repo, passing SonarQube gate, six-hour
+   run log, demo video (3 minutes or less), and feedback form.
 
 ## How it works
 

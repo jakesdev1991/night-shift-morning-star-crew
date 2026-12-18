@@ -78,8 +78,10 @@ export function brokeredProvider(
     throw new Error("maxOutputTokens must be a positive safe integer");
   }
 
+  const { stream: _omittedStream, ...rest } = inner;
+  void _omittedStream;
   return {
-    ...inner,
+    ...rest,
     async generate(request: ModelRequest): Promise<ModelResponse> {
       if (inner.honorsMaxOutputTokens !== true) {
         throw new Error(`provider ${inner.id} does not declare output-token cap enforcement; refusing brokered call`);

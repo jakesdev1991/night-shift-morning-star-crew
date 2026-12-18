@@ -76,3 +76,15 @@ The broker wrapper requires the provider to declare `honorsMaxOutputTokens`; oth
 - Exercise model-selected handoffs with a controllable provider test double.
 - Demonstrate the complete workflow with a live route, then kill/restart it
   and capture evidence before claiming autonomous resilience.
+
+## Local wiring (names only)
+
+- Crew run reads NVIDIA_NIM_API_KEY; Omega CLI and the Tirion profile in
+  tirion-settings.toml read the same key as NVIDIA_API_KEY. Values live
+  only in the local .env (mode 0600, gitignored) or ~/.omega/nvidia.key
+  (mode 0600); never commit a value.
+- Model is pinned to nvidia/nemotron-3-ultra-550b-a55b via OMEGA_MODEL
+  plus the exact NIGHT_SHIFT_ALLOWED_MODELS allowlist.
+- Meter/hard stop: NIGHT_SHIFT_BUDGET_TOKENS, NIGHT_SHIFT_BUDGET_USD,
+  NIGHT_SHIFT_MAX_RPM, persistent broker state, and the kill switch gate
+  every crew model call before dispatch.

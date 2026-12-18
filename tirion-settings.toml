@@ -1,0 +1,16 @@
+# Tirion provider profile: NVIDIA NIM via OpenAI-compatible endpoint.
+# Key value lives only in the NVIDIA_API_KEY environment variable; never commit it.
+[roles]
+build = "nemotron-550b"
+utility = "nemotron-550b"
+
+[model_profiles.nemotron-550b]
+provider_profile = "nvidia-nim"
+base_model = "nvidia/nemotron-3-ultra-550b-a55b"
+
+[provider_profiles.nvidia-nim]
+service = "openai_compatible"
+base_url = "https://integrate.api.nvidia.com/v1"
+default_build_base_model = "nvidia/nemotron-3-ultra-550b-a55b"
+default_utility_base_model = "nvidia/nemotron-3-ultra-550b-a55b"
+authentication = { primary = { source = "environment", name = "NVIDIA_API_KEY" } }

@@ -1,0 +1,13 @@
+title = "Night Shift Morning Star Crew gitleaks config"
+
+[extend]
+useDefault = true
+
+# sonar.projectKey is a public SonarQube Cloud project identifier, not a
+# credential. It trips the generic-api-key rule on entropy alone. Allowlist
+# only that exact line in that exact file; every other rule still applies.
+[[allowlists]]
+description = "SonarQube project key is a public identifier, not a secret"
+regexTarget = "line"
+paths = ['''sonar-project\.properties''']
+regexes = ['''^sonar\.projectKey=''',]
