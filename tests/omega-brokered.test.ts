@@ -235,3 +235,13 @@ test("priced provider does not undercharge incomplete or invalid usage", async (
     });
   }
 });
+
+import { classifyHandoff } from "../src/crew/handoffs.ts";
+
+test("handoff semantics classify accepted, missing, and conflicting", () => {
+  assert.equal(classifyHandoff("architect", "architect"), "accepted");
+  assert.equal(classifyHandoff(null, null), "accepted");
+  assert.equal(classifyHandoff(null, "architect"), "missing");
+  assert.equal(classifyHandoff("recovery-supervisor", "architect"), "conflicting");
+  assert.equal(classifyHandoff("architect", null), "conflicting");
+});
