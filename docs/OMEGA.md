@@ -83,7 +83,7 @@ The broker wrapper requires the provider to declare `honorsMaxOutputTokens`; oth
   tirion-settings.toml read the same key as NVIDIA_API_KEY. Values live
   only in the local .env (mode 0600, gitignored) or ~/.omega/nvidia.key
   (mode 0600); never commit a value.
-- Model is pinned to nvidia/nemotron-3-ultra-550b-a55b via OMEGA_MODEL
+- Model is pinned to nvidia/nemotron-3.5-super-vl-120b-a12b via OMEGA_MODEL (the 550B function is degraded provider-side)
   plus the exact NIGHT_SHIFT_ALLOWED_MODELS allowlist.
 - Meter/hard stop: NIGHT_SHIFT_BUDGET_TOKENS, NIGHT_SHIFT_BUDGET_USD,
   NIGHT_SHIFT_MAX_RPM, persistent broker state, and the kill switch gate
