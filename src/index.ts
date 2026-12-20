@@ -22,7 +22,7 @@ export {
 export type { CrewRunResult, WorkflowResult, WorkflowStepResult } from "./crew/omega.ts";
 export { createCrewAgents, createCrewTools, crewAgentIds } from "./crew/agents.ts";
 export { CONTEST_APPROVED_NIM_MODELS, CONTEST_PROVIDER_PROFILES, isContestApprovedNimModel } from "./crew/provider-policy.ts";
-export { brokeredProvider, estimateRequestTokens } from "./crew/brokered-provider.ts";
+export { brokeredProvider, estimateRequestTokens, NIM_MODEL_PRICING, pricingForModel } from "./crew/brokered-provider.ts";
 export { renderLeanTrace, verifyTraceChain, usdToMicros } from "./safety/ledger-trace.ts";
 export type { BudgetTraceEvent, LedgerTraceSnapshot, LedgerAction } from "./safety/ledger-trace.ts";
 export { verifyBudgetTraceWithLean } from "./verification/lean-trace.ts";
