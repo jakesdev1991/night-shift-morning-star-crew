@@ -47,20 +47,38 @@ export function estimateRequestTokens(request: ModelRequest): number {
   return Math.max(1, Math.ceil(((messageTextLength(request) + toolChars) / 4) * 2));
 }
 
+function validTokenCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
 function responseTokens(response: ModelResponse, fallback: number): number {
   const usage = response.usage;
-  if (usage?.totalTokens !== undefined) return usage.totalTokens;
-  const input = usage?.inputTokens ?? 0;
-  const output = usage?.outputTokens ?? 0;
-  const reasoning = usage?.reasoningTokens ?? 0;
-  if (input + output + reasoning > 0) return input + output + reasoning;
-  return fallback;
+  if (validTokenCount(usage?.totalTokens)) return usage.totalTokens;
+  // Partial usage is not a total: charging only the reported component can
+  // silently discard the input or output cost. Retain at least the full
+  // reservation when the provider does not supply both components.
+  const input = usage?.inputTokens;
+  const output = usage?.outputTokens;
+  const reasoning = usage?.reasoningTokens;
+  if (validTokenCount(input) && validTokenCount(output) &&
+      (reasoning === undefined || validTokenCount(reasoning))) {
+    const total = input + output + (reasoning ?? 0);
+    if (Number.isSafeInteger(total)) return total;
+  }
+  // Preserve any valid reported components even when their sum exceeds the
+  // estimate. Ignore an overflowing sum rather than passing unsafe actuals.
+  const reported = [input, output, reasoning].reduce<number>(
+    (sum, value) => sum + (validTokenCount(value) ? value : 0), 0,
+  );
+  return Number.isSafeInteger(reported) ? Math.max(fallback, reported) : fallback;
 }
 
 function responseUsd(response: ModelResponse, tokens: number, usdPerToken: number): number {
   const usage = response.usage;
-  if (usage?.costUsd !== undefined) return usage.costUsd;
-  if (usage?.providerReportedCost !== undefined && usage.providerReportedByok !== true) {
+  const validCost = (value: unknown): value is number =>
+    typeof value === "number" && Number.isFinite(value) && value >= 0;
+  if (validCost(usage?.costUsd)) return usage.costUsd;
+  if (validCost(usage?.providerReportedCost) && usage.providerReportedByok !== true) {
     return usage.providerReportedCost;
   }
   return tokens * usdPerToken;
@@ -74,6 +92,9 @@ export function brokeredProvider(
 ): ModelProvider {
   const usdPerToken = options.usdPerToken ?? 20e-6;
   const maxOutputTokens = options.maxOutputTokens ?? 1024;
+  if (!Number.isFinite(usdPerToken) || usdPerToken < 0) {
+    throw new Error("usdPerToken must be a finite non-negative number");
+  }
   if (!Number.isSafeInteger(maxOutputTokens) || maxOutputTokens < 1) {
     throw new Error("maxOutputTokens must be a positive safe integer");
   }
@@ -85,6 +106,10 @@ export function brokeredProvider(
     async generate(request: ModelRequest): Promise<ModelResponse> {
       if (inner.honorsMaxOutputTokens !== true) {
         throw new Error(`provider ${inner.id} does not declare output-token cap enforcement; refusing brokered call`);
+      }
+      if (request.maxOutputTokens !== undefined &&
+          (!Number.isSafeInteger(request.maxOutputTokens) || request.maxOutputTokens < 1)) {
+        throw new Error("request maxOutputTokens must be a positive safe integer");
       }
       const outputCap = Math.min(request.maxOutputTokens ?? maxOutputTokens, maxOutputTokens);
       const inputEstimate = estimateRequestTokens(request);

@@ -138,3 +138,46 @@ test("brokered provider omits inner stream so live calls cannot bypass meter", a
     assert.equal(broker.status().committedTokens, 10);
   });
 });
+
+test("partial or malformed provider usage retains the reservation as the accounting fallback", async () => {
+  for (const usage of [
+    { inputTokens: 2 },
+    { outputTokens: 2 },
+    { totalTokens: -1, inputTokens: 2 },
+    { totalTokens: NaN },
+  ]) {
+    await withBroker(async (broker) => {
+      const inner: any = { id: "fake", honorsMaxOutputTokens: true, async generate() { return { content: "ok", usage }; } };
+      const wrapped = brokeredProvider(inner, broker, "test", { maxOutputTokens: 100 });
+      await wrapped.generate({ messages: [{ role: "user", content: "hi" }], tools: [], agent: { id: "test" } } as any);
+      assert.equal(broker.status().committedTokens, 101);
+      assert.equal(broker.status().committedUsd, 101 * 20e-6);
+    });
+  }
+});
+
+test("invalid cost falls back to token pricing and invalid caps never reach provider", async () => {
+  await withBroker(async (broker) => {
+    let calls = 0;
+    const inner: any = { id: "fake", honorsMaxOutputTokens: true, async generate() { calls++; return { content: "ok", usage: { totalTokens: 10, costUsd: NaN } }; } };
+    assert.throws(() => brokeredProvider(inner, broker, "test", { usdPerToken: NaN }), /usdPerToken/);
+    const wrapped = brokeredProvider(inner, broker, "test");
+    const request: any = { messages: [{ role: "user", content: "hi" }], tools: [], agent: { id: "test" } };
+    for (const cap of [0, -1, 1.5, NaN, Infinity]) {
+      await assert.rejects(wrapped.generate({ ...request, maxOutputTokens: cap }), /maxOutputTokens/);
+    }
+    assert.equal(calls, 0);
+    await wrapped.generate(request);
+    assert.equal(broker.status().committedUsd, 10 * 20e-6);
+  });
+});
+
+
+test("partial usage above the estimate is not discarded", async () => {
+  await withBroker(async (broker) => {
+    const inner: any = { id: "fake", honorsMaxOutputTokens: true, async generate() { return { content: "ok", usage: { inputTokens: 200 } }; } };
+    const wrapped = brokeredProvider(inner, broker, "test", { maxOutputTokens: 100 });
+    await wrapped.generate({ messages: [{ role: "user", content: "hi" }], tools: [], agent: { id: "test" } } as any);
+    assert.equal(broker.status().committedTokens, 200);
+  });
+});

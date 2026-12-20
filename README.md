@@ -19,6 +19,26 @@ morning report, not a surprise.
 > implemented / tested / demonstrated split. We will not label simulations
 > or model-level Lean proofs as live autonomous-operation evidence.
 
+## Judges’ three-minute tour
+
+This tour separates reproducible offline checks from evidence still to be
+collected. **No six-hour live run, passing main-branch SonarQube gate, or
+submission video is claimed here.**
+
+1. **The story:** [three-minute demo script](docs/DEMO_SCRIPT.md) (planned;
+   video not yet recorded).
+2. **The gate:** [SonarCloud dashboard](https://sonarcloud.io/dashboard?id=jakesdev1991_night-shift-morning-star-crew)
+   and [GitHub Actions](https://github.com/jakesdev1991/night-shift-morning-star-crew/actions/workflows/sonar.yml).
+   Public dashboard access and a passing gate on main still need verification.
+3. **The overnight evidence:** [run evidence guide](runs/README.md). A live
+   run log and its morning report have not yet been published.
+4. **Try the safety and evidence demos:** `npm install`, then
+   `npm run broker:demo` and `npm run capsule:demo`. These are offline
+   demonstrations, not evidence of an unattended live run.
+5. **Check the claims:** [readiness tracker](docs/CONTEST_READINESS.md) and
+   [evidence table](docs/CONTEST_EVIDENCE.md). Capsule hashes detect changes
+   relative to a manifest; they do not authenticate the run.
+
 ## Goals
 
 Win **Best use of both tools** at Night Shift by proving, in public, that an
