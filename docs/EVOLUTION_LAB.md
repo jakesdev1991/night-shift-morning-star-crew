@@ -71,7 +71,20 @@ and queries. Storage is local and not encrypted by this component; files
 matching `runs/*.vectors.json` are ignored by Git, but other paths are not.
 Provider-specific model availability, dimensions, authentication, request
 schema, and pricing must be verified by the operator. This generic adapter
-has only been tested with a mock provider. This generic adapter accepts a
+has only been tested with a mock provider.
+
+### NVIDIA Nemotron 3.5 retrieval pair (the lucifermcp 8B models)
+
+`createNvidiaEmbeddings` / `createNvidiaReranker` wire the same hosted pair
+lucifermcp runs: `nvidia/nemotron-3.5-embed-8b` (4096-dim, `input_type`
+passage/query) and `nvidia/nemotron-3.5-rerank-8b` (cross-encoder logits).
+Keys come only from `NVIDIA_EMBED_API_KEY` / `NVIDIA_RERANK_API_KEY`
+environment variables or GitHub Actions repository secrets of the same
+names; values are never committed or logged. These are retrieval models,
+not chat models, so they do not join the contest-approved Omega chat list.
+Pass the reranker as `EvolutionMemory`'s third argument to rerank a wider
+cosine candidate pool before cutting to the requested limit. No live call
+to either model is made by CI; the wiring is covered by mock-provider tests. This generic adapter accepts a
 configured HTTPS endpoint and does not enforce the contest model-routing
 policy; the operator must confirm that an embedding provider is permitted.
 No live provider integration is claimed. The broker currently

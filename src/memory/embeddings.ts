@@ -6,6 +6,8 @@ export interface HostedEmbeddingOptions {
   model: string;
   apiKey: string;
   dimensions: number;
+  /** Sent as input_type when set (NVIDIA Nemotron embed requires passage/query). */
+  inputType?: "passage" | "query";
   /** Operator-specified conservative pre-call reservation; not an invoice guarantee. */
   reservation: { tokens: number; usd: number };
   broker: SafetyBroker;
@@ -30,14 +32,19 @@ export class HostedEmbeddings {
       !Number.isFinite(options.reservation.usd) || options.reservation.usd <= 0) throw new Error("invalid embedding configuration");
     this.send = options.fetch ?? fetch;
   }
-  async embed(text: string, signal?: AbortSignal): Promise<number[]> {
+  async embed(text: string, signal?: AbortSignal, inputType?: "passage" | "query"): Promise<number[]> {
     if (!text.trim() || text.length > 32_000) throw new Error("embedding text must be 1–32000 characters");
     const { endpoint, apiKey, model, dimensions, reservation, broker } = this.options;
     return broker.run(reservation, async () => {
       const response = await this.send(endpoint, {
         method: "POST", signal,
         headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
-        body: JSON.stringify({ model, input: text }),
+        body: JSON.stringify({
+          model, input: text,
+          ...((inputType ?? this.options.inputType)
+            ? { input_type: inputType ?? this.options.inputType, encoding_format: "float" }
+            : {}),
+        }),
       });
       if (!response.ok) throw new Error(`embedding provider returned HTTP ${response.status}`);
       const body = await response.json() as { data?: Array<{ embedding?: unknown }>; usage?: { total_tokens?: unknown } };

@@ -42,3 +42,11 @@ export { trialPatch } from "./lab/worktree.ts";
 export type { PatchTrial } from "./lab/worktree.ts";
 export { EvolutionMemory } from "./memory/evolution-memory.ts";
 export { planCandidateLimit } from "./lab/tournament.ts";
+export { HostedReranker } from "./memory/rerank.ts";
+export type { HostedRerankerOptions, RerankedDocument } from "./memory/rerank.ts";
+export {
+  NVIDIA_EMBED_MODEL, NVIDIA_EMBED_ENDPOINT, NVIDIA_EMBED_DIMENSIONS,
+  NVIDIA_RERANK_MODEL, NVIDIA_RERANK_ENDPOINT,
+  createNvidiaEmbeddings, createNvidiaReranker,
+} from "./memory/nvidia-retrieval.ts";
+export type { NvidiaRetrievalOptions } from "./memory/nvidia-retrieval.ts";
