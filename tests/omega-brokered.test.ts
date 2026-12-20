@@ -181,3 +181,57 @@ test("partial usage above the estimate is not discarded", async () => {
     assert.equal(broker.status().committedTokens, 200);
   });
 });
+
+test("priced provider reserves conservatively and reconciles at split rates", async () => {
+  await withBroker(async (broker) => {
+    const inner: any = {
+      id: "fake",
+      honorsMaxOutputTokens: true,
+      async generate() {
+        return {
+          content: "ok",
+          usage: { inputTokens: 100, outputTokens: 50, reasoningTokens: 25, totalTokens: 175 },
+        };
+      },
+    };
+    const wrapped: any = brokeredProvider(inner, broker, "test", {
+      model: "nvidia/nemotron-3-ultra-550b-a55b",
+      maxOutputTokens: 100,
+    });
+    await wrapped.generate({ messages: [{ role: "user", content: "x".repeat(400) }], tools: [], agent: { id: "test" } });
+    const expectedUsd = 100 * 20e-6 + 50 * 60e-6 + 25 * 60e-6;
+    assert.ok(Math.abs(broker.status().committedUsd - expectedUsd) < 1e-12);
+    assert.equal(broker.status().committedTokens, 175);
+    assert.ok(broker.lastReconciliation);
+    assert.ok(broker.lastReconciliation!.reservedUsd >= expectedUsd);
+  });
+});
+
+test("unpriced model is refused before dispatch", async () => {
+  await withBroker(async (broker) => {
+    const inner: any = {
+      id: "fake",
+      honorsMaxOutputTokens: true,
+      async generate() { return { content: "ok", usage: { totalTokens: 1 } }; },
+    };
+    assert.throws(
+      () => brokeredProvider(inner, broker, "test", { model: "unknown/model" }),
+      /no provider pricing/,
+    );
+    assert.equal(broker.status().committedTokens, 0);
+  });
+});
+
+test("priced provider does not undercharge incomplete or invalid usage", async () => {
+  for (const usage of [{ inputTokens: 2 }, { inputTokens: NaN, outputTokens: 2 }, { totalTokens: 200 }]) {
+    await withBroker(async (broker) => {
+      const inner: any = { id: "fake", honorsMaxOutputTokens: true, async generate() { return { content: "ok", usage }; } };
+      const wrapped = brokeredProvider(inner, broker, "test", {
+        maxOutputTokens: 100,
+        pricing: { inputUsdPerToken: 0.00001, outputUsdPerToken: 0.00003, reasoningUsdPerToken: 0.00003 },
+      });
+      await wrapped.generate({ messages: [{ role: "user", content: "hi" }], tools: [], agent: { id: "test" } } as any);
+      assert.ok(broker.status().committedUsd >= (usage.totalTokens === 200 ? 200 : 101) * 0.00003);
+    });
+  }
+});
