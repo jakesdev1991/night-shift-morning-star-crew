@@ -14,8 +14,46 @@ import type { SafetyBroker } from "../safety/broker.ts";
  * so the runtime uses the brokered `generate()` path.
  */
 
+export interface ModelPricing {
+  inputUsdPerToken: number;
+  outputUsdPerToken: number;
+  reasoningUsdPerToken: number;
+}
+
+/**
+ * Provider-specific accounting rates for contest-approved NIM models.
+ * These are conservative accounting bounds for reservation sizing, not
+ * an invoice claim: NVIDIA NIM free-tier calls are not billed, but the
+ * broker still reserves and reconciles as if they were, so an
+ * unattended run has a demonstrated hard boundary before dispatch.
+ */
+export const NIM_MODEL_PRICING: Record<string, ModelPricing> = {
+  "nvidia/nemotron-3-ultra-550b-a55b": {
+    inputUsdPerToken: 20e-6,
+    outputUsdPerToken: 60e-6,
+    reasoningUsdPerToken: 60e-6,
+  },
+  "nvidia/nemotron-3.5-super-vl-120b-a12b": {
+    inputUsdPerToken: 10e-6,
+    outputUsdPerToken: 30e-6,
+    reasoningUsdPerToken: 30e-6,
+  },
+};
+
+export function pricingForModel(model: string): ModelPricing {
+  const pricing = NIM_MODEL_PRICING[model];
+  if (!pricing) {
+    throw new Error(`no provider pricing for model ${model}; refusing unpriced brokered call`);
+  }
+  return pricing;
+}
+
 export interface BrokeredProviderOptions {
-  /** Conservative USD/token estimate when the provider reports no cost. Default $20 / 1M tokens. */
+  /** Model id used to select provider pricing. Required for priced calls. */
+  model?: string;
+  /** Explicit pricing override; wins over the model table. */
+  pricing?: ModelPricing;
+  /** Conservative USD/token estimate when no pricing is configured. Default $20 / 1M tokens. */
   usdPerToken?: number;
   /** Maximum output tokens enforced on each provider request. Default 1024. */
   maxOutputTokens?: number;
@@ -57,11 +95,28 @@ function responseTokens(response: ModelResponse, fallback: number): number {
   return fallback;
 }
 
-function responseUsd(response: ModelResponse, tokens: number, usdPerToken: number): number {
+function responseUsd(
+  response: ModelResponse,
+  tokens: number,
+  usdPerToken: number,
+  pricing?: ModelPricing,
+): number {
   const usage = response.usage;
   if (usage?.costUsd !== undefined) return usage.costUsd;
   if (usage?.providerReportedCost !== undefined && usage.providerReportedByok !== true) {
     return usage.providerReportedCost;
+  }
+  if (pricing && usage) {
+    const input = usage.inputTokens ?? 0;
+    const output = usage.outputTokens ?? 0;
+    const reasoning = usage.reasoningTokens ?? 0;
+    if (input + output + reasoning > 0) {
+      return (
+        input * pricing.inputUsdPerToken +
+        output * pricing.outputUsdPerToken +
+        reasoning * pricing.reasoningUsdPerToken
+      );
+    }
   }
   return tokens * usdPerToken;
 }
@@ -72,6 +127,7 @@ export function brokeredProvider(
   agentId: string,
   options: BrokeredProviderOptions = {},
 ): ModelProvider {
+  const pricing = options.pricing ?? (options.model ? pricingForModel(options.model) : undefined);
   const usdPerToken = options.usdPerToken ?? 20e-6;
   const maxOutputTokens = options.maxOutputTokens ?? 1024;
   if (!Number.isSafeInteger(maxOutputTokens) || maxOutputTokens < 1) {
@@ -89,7 +145,14 @@ export function brokeredProvider(
       const outputCap = Math.min(request.maxOutputTokens ?? maxOutputTokens, maxOutputTokens);
       const inputEstimate = estimateRequestTokens(request);
       const reserveTokens = inputEstimate + outputCap;
-      const estimate = { tokens: reserveTokens, usd: reserveTokens * usdPerToken };
+      // Conservative reservation: input at the input rate, the whole
+      // output cap at the dearer of output/reasoning rates, so the
+      // reservation bounds the call before dispatch.
+      const reserveUsd = pricing
+        ? inputEstimate * pricing.inputUsdPerToken +
+          outputCap * Math.max(pricing.outputUsdPerToken, pricing.reasoningUsdPerToken)
+        : reserveTokens * usdPerToken;
+      const estimate = { tokens: reserveTokens, usd: reserveUsd };
       return broker.run(
         estimate,
         async () => {
@@ -98,7 +161,7 @@ export function brokeredProvider(
           return {
             result: response,
             actualTokens,
-            actualUsd: responseUsd(response, actualTokens, usdPerToken),
+            actualUsd: responseUsd(response, actualTokens, usdPerToken, pricing),
           };
         },
         request.agent.id || agentId,
