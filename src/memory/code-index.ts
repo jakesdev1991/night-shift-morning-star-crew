@@ -38,7 +38,7 @@ export async function indexCodebase(options: {
   const old = new Map(options.store.list().filter((r) => r.metadata.namespace === options.namespace).map((r) => [r.id, r]));
   const records: MemoryRecord[] = [];
   let embedded = 0, reused = 0, indexedFiles = 0;
-  for (const path of [...options.paths].sort()) {
+  for (const path of [...options.paths].sort((a, b) => a.localeCompare(b))) {
     options.signal?.throwIfAborted();
     const oid = files.get(path);
     // An allowlisted path absent from this commit represents a deletion; it

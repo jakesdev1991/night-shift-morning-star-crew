@@ -9,6 +9,7 @@ import {
 } from "@future-agi/omega-core";
 import { CREW_ROLES } from "./roles.ts";
 import { canHandOff } from "./delegation.ts";
+import { classifyHandoff } from "./handoffs.ts";
 import { createCrewAgents } from "./agents.ts";
 import { brokeredProvider } from "./brokered-provider.ts";
 import type { SafetyBroker } from "../safety/broker.ts";
@@ -196,8 +197,12 @@ export async function runCrewWorkflow(
     if (next && !canHandOff(role, next)) {
       throw new Error(`controller policy has invalid transition: ${role} -> ${next}`);
     }
-    if (result.handoff && result.handoff !== next) {
-      throw new Error(`Omega requested ${role} -> ${result.handoff}, but controller policy requires ${next ?? "workflow completion"}`);
+    const verdict = classifyHandoff(result.handoff, next);
+    if (verdict === "conflicting") {
+      throw new Error(`conflicting handoff: Omega requested ${role} -> ${result.handoff}, but controller policy requires ${next ?? "workflow completion"}`);
+    }
+    if (verdict === "missing" && events) {
+      await events.log("crew.handoff.missing", `${role} requested no handoff; controller routes to ${next}`);
     }
     steps.push({ role, content: result.content, handoff: result.handoff, nextRole: next });
     completedSteps.push(role);
