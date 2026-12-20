@@ -1,5 +1,5 @@
 /** Contest route policy: mandatory contest runtime stays on Omega + Tirion; NVIDIA NIM is the sole active model route. */
-export const CONTEST_APPROVED_NIM_MODELS = ["nvidia/nemotron-3-ultra-550b-a55b"] as const;
+export const CONTEST_APPROVED_NIM_MODELS = ["nvidia/nemotron-3.5-super-vl-120b-a12b"] as const;
 
 export const CONTEST_PROVIDER_PROFILES = {
   "nvidia-nim": { enabled: true, endpoint: "https://integrate.api.nvidia.com/v1", adapter: "omega-gateway-chat-completions" },

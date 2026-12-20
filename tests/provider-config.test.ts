@@ -5,13 +5,13 @@ import { CONTEST_APPROVED_NIM_MODELS, CONTEST_PROVIDER_PROFILES } from "../src/c
 
 const base = {
   OMEGA_MODEL_BASE_URL: "https://integrate.api.nvidia.com/v1",
-  OMEGA_MODEL: "nvidia/nemotron-3-ultra-550b-a55b",
-  NIGHT_SHIFT_ALLOWED_MODELS: "nvidia/nemotron-3-ultra-550b-a55b",
+  OMEGA_MODEL: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  NIGHT_SHIFT_ALLOWED_MODELS: "nvidia/nemotron-3.5-super-vl-120b-a12b",
   NVIDIA_NIM_API_KEY: "test-secret-never-logged",
 };
 
 test("contest policy enables only NVIDIA NIM and leaves alternate profiles disabled", () => {
-  assert.deepEqual(CONTEST_APPROVED_NIM_MODELS, ["nvidia/nemotron-3-ultra-550b-a55b"]);
+  assert.deepEqual(CONTEST_APPROVED_NIM_MODELS, ["nvidia/nemotron-3.5-super-vl-120b-a12b"]);
   assert.equal(CONTEST_PROVIDER_PROFILES["nvidia-nim"].enabled, true);
   assert.equal(Object.entries(CONTEST_PROVIDER_PROFILES).filter(([, profile]) => profile.enabled).length, 1);
   assert.equal(CONTEST_PROVIDER_PROFILES.openai.enabled, false);
