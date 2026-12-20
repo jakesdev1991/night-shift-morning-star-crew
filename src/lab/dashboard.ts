@@ -1,0 +1,10 @@
+import type { MissionRun } from "./mission.ts";
+
+function escapeHtml(text: unknown): string {
+  return String(text).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]!);
+}
+/** Self-contained, script-free view of recorded information; no attestation or live checks. */
+export function renderEvolutionDashboard(runs: MissionRun[]): string {
+  const h = escapeHtml;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Evolution Lab</title><style>body{font:16px/1.5 system-ui;background:#101827;color:#e6edf6;max-width:960px;margin:3rem auto;padding:0 1rem}section{background:#1b283b;border-radius:12px;padding:1.5rem;margin:1rem 0}code{color:#9ee6d4}li{margin:.5rem 0}.muted{color:#b4c2d6}</style></head><body><h1>Evolution Lab</h1><p class="muted">Recorded decisions, not a rerun or independent verification.</p>${runs.map(({ tournament, context, decision }) => `<section><h2>${h(tournament.mission.kind)}: ${h(tournament.mission.goal)}</h2><p>Base <code>${h(tournament.mission.baseCommit)}</code> · ${h(tournament.status)} · Ranked winner: ${h(tournament.winnerId ?? "none")} · Decider: ${h(decision?.candidateId ?? "none")}</p>${decision ? `<p>${h(decision.rationale)} <span class="muted">(${h(decision.model)})</span></p>` : ""}<h3>Candidates</h3><ul>${tournament.candidates.map((c) => `<li><strong>${h(c.candidate.id)}</strong>: ${h(c.candidate.description)} — ${h(c.decision)} · risk ${h(c.risk.level)} · score ${h(c.score ?? "n/a")}<ul>${(c.evaluation?.gates ?? []).map((g) => `<li>${h(g.name)}: ${h(g.state)} — ${h(g.evidence ?? "no evidence")}</li>`).join("")}</ul></li>`).join("")}</ul><h3>Retrieved context</h3><ul>${context.map((c) => `<li>${h(c.record.metadata.kind ?? "memory")} — ${h(c.record.metadata.path ?? c.record.id)} · ${h(c.record.metadata.commit ?? "commit not recorded")}</li>`).join("")}</ul></section>`).join("")}</body></html>`;
+}

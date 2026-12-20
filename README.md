@@ -97,8 +97,9 @@ autonomous crew can be trusted overnight:
 
 ## Experimental Evolution Lab
 
-Explore competing **repair or evolution** candidates, risk-aware gates, budget
-planning, replayable decision records, and opt-in hosted-embedding memory.
+Explore competing **repair or evolution** candidates, incremental codebase
+indexing, contextual Omega planning, advisory decider models, risk-aware gates,
+and opt-in hosted-embedding memory.
 See [Evolution Lab](docs/EVOLUTION_LAB.md) for usage and important isolation,
 privacy, and integration limits. The building blocks are offline-tested; they
 are not yet an autonomous Omega/Tirion tournament.
