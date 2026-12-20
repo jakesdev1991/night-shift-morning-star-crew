@@ -92,3 +92,57 @@ releases reservations on errors that may still have incurred provider costs;
 provider-side spend controls remain necessary. Index updates are not atomic
 across multiple processes and there is no automatic retention or deletion
 policy. Use separate stores for different embedding models.
+
+## Evolution intelligence and advisory deciders
+
+The lab now provides opt-in building blocks for a contextual mission:
+
+1. `indexCodebase` embeds an **explicit list of reviewed tracked files** from
+   a Git commit. It records commit, path, line range, and content digest;
+   chunks are line-based, not syntax-aware. Unchanged chunks reuse vectors;
+   deleted/removed paths disappear on replacement. The namespace changes only
+   after all embedding calls succeed. Provide the **complete desired allowlist
+   every time**: files omitted from it will be removed from that namespace.
+   A missing path is treated as a deletion; symlinks and non-regular Git
+   entries are not indexed. The store is single-writer and does not encrypt
+   indexed source. Do not use the same namespace for unrelated memories.
+2. `rememberReviewedOutcome` records an operator-reviewed repair, feature,
+   rejected candidate, regression, or decision with a commit and evidence refs.
+   Review and references are caller assertions, not verified attestations.
+3. `runEvolutionMission` retrieves memory for the mission and passes it to a
+   planner, then evaluates candidates in the tournament. `createOmegaLabPlanner`
+   connects the brokered Omega architect to planning; the JSON it produces is
+   an untrusted proposal and changed paths must match observed evaluation.
+   `createPatchEvaluator` can try supplied patches and record real local test
+   outcomes; trusted callbacks must persist artifacts and provide independently
+   verified Sonar/review/approval results for the **same base and diff**.
+4. `HostedDecider` optionally compares **eligible** candidates using an
+   OpenAI-compatible chat-completions endpoint. `DeciderCouncil` combines up
+   to five configured deciders with deterministic plurality. A decider cannot
+   override gates, approve sensitive changes, execute patches, or merge. A
+   malformed response, unavailable provider, or ineligible choice stops the
+   mission rather than silently promoting another candidate. The original
+   tournament ranking and the decider recommendation remain separate.
+5. `renderEvolutionDashboard` emits a self-contained, escaped HTML view of
+   supplied mission results and retrieved provenance. It is a report, not a
+   live dashboard, family-tree graph, attestation, or rerun.
+
+The generic decider can be configured with `DECIDER_ENDPOINT` (full HTTPS
+chat-completions URL), `DECIDER_MODEL`, and `DECIDER_API_KEY` through
+`createHostedDeciderFromEnv`, plus an explicit broker, reservation, and
+output cap. Construct separate `HostedDecider` instances for a council.
+The provider must support the request/response format; these adapters have
+only been tested with mocks. GitHub repository secrets are available only to
+explicitly configured, trusted Actions jobs—not automatically to local code.
+Never expose secrets to untrusted pull-request code or include them in
+artifacts. Do not use provider accounts outside contest rules: the generic
+adapter does not enforce the Omega chat-model allowlist.
+
+Every embedding, reranking, planner, or decider request may transmit content
+to its provider; use only approved content and providers. The budget broker's
+estimates and error-release behavior do not guarantee a vendor spending cap.
+Retrieved content and model output may contain prompt injection: neither is
+trusted as instructions or gate evidence. The current patch runner is a Git
+worktree, not an OS sandbox, and production isolation plus verified
+candidate-bound gate evidence are still required. There is no automatic
+Tirion execution or generated-regression validation in this pipeline.

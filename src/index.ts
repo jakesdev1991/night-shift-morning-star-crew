@@ -50,3 +50,16 @@ export {
   createNvidiaEmbeddings, createNvidiaReranker,
 } from "./memory/nvidia-retrieval.ts";
 export type { NvidiaRetrievalOptions } from "./memory/nvidia-retrieval.ts";
+export { indexCodebase } from "./memory/code-index.ts";
+export type { IndexSummary } from "./memory/code-index.ts";
+export { HostedDecider } from "./lab/decider.ts";
+export type { HostedDeciderOptions, DeciderChoice } from "./lab/decider.ts";
+export { runEvolutionMission } from "./lab/mission.ts";
+export type { MissionRun } from "./lab/mission.ts";
+export { renderEvolutionDashboard } from "./lab/dashboard.ts";
+export { createHostedDeciderFromEnv } from "./lab/decider.ts";
+export { rememberReviewedOutcome } from "./memory/outcomes.ts";
+export type { OutcomeKind } from "./memory/outcomes.ts";
+export { createOmegaLabPlanner } from "./lab/omega-planner.ts";
+export { createPatchEvaluator } from "./lab/patch-evaluator.ts";
+export { DeciderCouncil } from "./lab/decider.ts";

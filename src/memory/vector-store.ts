@@ -39,14 +39,31 @@ export class LocalVectorStore {
     }
     return new LocalVectorStore(path, data);
   }
-  async upsert(record: MemoryRecord): Promise<void> {
+  private validateRecord(record: MemoryRecord): void {
     if (!record.id.trim() || typeof record.text !== "string" || !record.metadata || typeof record.metadata !== "object" || Array.isArray(record.metadata) ||
         Object.values(record.metadata).some((v) => typeof v !== "string") || !validVector(record.vector, this.data.dimensions)) throw new Error("invalid memory record");
-    const next: StoreFile = { ...this.data, records: [...this.data.records.filter((r) => r.id !== record.id), structuredClone(record)] };
+  }
+  private async persist(records: MemoryRecord[]): Promise<void> {
+    const next: StoreFile = { ...this.data, records: structuredClone(records) };
     const temp = `${this.path}.${randomUUID()}.tmp`;
     try { await writeFile(temp, JSON.stringify(next), { mode: 0o600, flag: "wx" }); await rename(temp, this.path); }
     catch (error) { const { unlink } = await import("node:fs/promises"); await unlink(temp).catch(() => {}); throw error; }
     this.data = next;
+  }
+  async upsert(record: MemoryRecord): Promise<void> {
+    this.validateRecord(record);
+    await this.persist([...this.data.records.filter((r) => r.id !== record.id), record]);
+  }
+  /** Snapshot used for incremental indexing. Do not mutate returned records. */
+  list(): MemoryRecord[] { return structuredClone(this.data.records); }
+  /** Replace an index namespace atomically; other memories remain untouched. Single writer only. */
+  async replaceNamespace(namespace: string, records: MemoryRecord[]): Promise<void> {
+    if (!namespace.trim() || records.some((r) => r.metadata?.namespace !== namespace)) throw new Error("invalid namespace");
+    records.forEach((r) => this.validateRecord(r));
+    const retained = this.data.records.filter((r) => r.metadata.namespace !== namespace);
+    const ids = [...retained, ...records].map((r) => r.id);
+    if (new Set(ids).size !== ids.length) throw new Error("duplicate memory id");
+    await this.persist([...retained, ...records]);
   }
   search(vector: number[], limit = 5): Array<{ record: MemoryRecord; similarity: number }> {
     if (!validVector(vector, this.data.dimensions) || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error("invalid vector or limit");
