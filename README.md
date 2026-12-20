@@ -95,6 +95,14 @@ autonomous crew can be trusted overnight:
   or a provider invoice—and a hash chain alone cannot stop whole-file
   rollback. See [`docs/FORMAL_VERIFICATION.md`](docs/FORMAL_VERIFICATION.md).
 
+## Experimental Evolution Lab
+
+Explore competing **repair or evolution** candidates, risk-aware gates, budget
+planning, replayable decision records, and opt-in hosted-embedding memory.
+See [Evolution Lab](docs/EVOLUTION_LAB.md) for usage and important isolation,
+privacy, and integration limits. The building blocks are offline-tested; they
+are not yet an autonomous Omega/Tirion tournament.
+
 ## Portable evidence capsules
 
 Package a provider-neutral run record with explicit acceptance criteria,
