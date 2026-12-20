@@ -11,6 +11,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "node --test tests/*.test.ts",
+    "test:coverage": "mkdir -p coverage && node --experimental-test-coverage --test-coverage-include=\"src/**/*.ts\" --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info --test tests/*.test.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "broker:status": "node src/cli.ts status",
     "broker:kill": "node src/cli.ts kill",
