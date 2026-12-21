@@ -1,0 +1,93 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { runOmegaEvolution, OMEGA_ROLES, type EvolutionRoundsDeps } from "../src/lab/evolution-rounds.ts";
+import type { CandidateEvaluation } from "../src/lab/tournament.ts";
+
+const passingEval: CandidateEvaluation = {
+  gates: [
+    { name: "tests", state: "pass", evidence: "tests green" },
+    { name: "sonar", state: "pass", evidence: "sonar OK" },
+    { name: "review", state: "pass", evidence: "review clean" },
+  ],
+  changedPaths: ["src/a.ts"],
+  scores: { maintainability: 0.8, simplicity: 0.9, impact: 0.7 },
+};
+
+function makeDeps(overrides: Partial<EvolutionRoundsDeps> = {}): EvolutionRoundsDeps {
+  return {
+    mission: { kind: "evolution", goal: "improve checkpoint recovery", baseCommit: "abc123" },
+    context: "src/persistence/checkpoints.ts: ...",
+    propose: async (role) => ({
+      summary: `${role} proposal`,
+      changes: [{ path: "src/a.ts", description: `${role} change` }],
+      risks: ["some risk"],
+      evidenceRefs: ["src/a.ts"],
+    }),
+    critique: async () => ({
+      weaknesses: ["thin on rollback"],
+      missingConsiderations: ["no metering note"],
+      citations: ["src/persistence/checkpoints.ts"],
+      verdict: "challenge",
+    }),
+    synthesize: async (proposals) => ({
+      variants: [
+        { kind: "standalone", description: "architect alone", parentProposalIds: ["proposal-architect"], retained: ["a"], discarded: [], combined: [], rationale: "cleanest single design" },
+        { kind: "synthesized", description: "combined", parentProposalIds: proposals.map((p) => p.id), retained: ["a", "b"], discarded: ["c"], combined: ["a+b"], rationale: "combines strengths" },
+        { kind: "minimal-risk", description: "smallest", parentProposalIds: ["proposal-simplicity"], retained: ["a"], discarded: ["b"], combined: [], rationale: "least blast radius" },
+      ],
+      originals: proposals,
+    }),
+    evaluate: async () => passingEval,
+    ...overrides,
+  };
+}
+
+test("full round flow: 5 proposals, 20 critiques, synthesis preserved, tournament selects", async () => {
+  const result = await runOmegaEvolution(makeDeps());
+  assert.equal(result.proposals.length, OMEGA_ROLES.length);
+  assert.equal(result.critiques.length, OMEGA_ROLES.length * (OMEGA_ROLES.length - 1));
+  assert.equal(result.synthesis.originals.length, OMEGA_ROLES.length);
+  assert.equal(result.synthesis.variants.length, 3);
+  assert.equal(result.tournament.status, "selected");
+  assert.ok(result.tournament.winnerId, "a gate-passing candidate must win");
+});
+
+test("critiques without citations are rejected", async () => {
+  const deps = makeDeps({
+    critique: async () => ({
+      weaknesses: ["unspecified vibes"],
+      missingConsiderations: [],
+      citations: [],
+      verdict: "reject",
+    }),
+  });
+  await assert.rejects(() => runOmegaEvolution(deps), /without citations/);
+});
+
+test("tournament gates decide, not the models: all-failing evaluation yields no winner", async () => {
+  const deps = makeDeps({
+    evaluate: async () => ({
+      ...passingEval,
+      gates: [
+        { name: "tests", state: "fail", evidence: "tests red" },
+        { name: "sonar", state: "pass", evidence: "sonar OK" },
+        { name: "review", state: "pass", evidence: "review clean" },
+      ],
+    }),
+  });
+  const result = await runOmegaEvolution(deps);
+  assert.equal(result.tournament.winnerId, null);
+  assert.equal(result.tournament.status, "blocked");
+});
+
+test("synthesis must preserve all original proposals", async () => {
+  const deps = makeDeps({
+    synthesize: async () => ({
+      variants: [
+        { kind: "standalone", description: "x", parentProposalIds: ["proposal-architect"], retained: [], discarded: [], combined: [], rationale: "r" },
+      ],
+      originals: [],
+    }),
+  });
+  await assert.rejects(() => runOmegaEvolution(deps), /preserve all original/);
+});
