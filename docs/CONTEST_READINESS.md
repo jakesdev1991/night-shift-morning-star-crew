@@ -70,14 +70,14 @@ npm run broker:status
    Those steps remain explicitly pending and are not blockers for this
    code-hardening pass.
 
-## Sonar check observation (Dec 20, 2026)
+## Sonar check observation (updated Dec 21, 2026)
 
-The project owner reports SonarQube setup is complete, and the Sonar
-workflow has run on GitHub. The latest main-branch Sonar workflow observed during this audit
-([run 50658672484](https://github.com/jakesdev1991/night-shift-morning-star-crew/actions/runs/50658672484))
-failed. The job logs were not accessible in this environment, so the failure
-cause and individual gate conditions are **unverified**; scanner exit status
-alone is not sufficient to identify a red quality gate. Confirm the actual
-failure and dashboard visibility in SonarCloud before making a passing-gate
-claim. PR #13 has since been merged; its checks do not establish the status
-of this branch or the current submission commit.
+Earlier observation (Dec 20) recorded a failed Sonar workflow on main
+(run 50658672484). After PR #20 merged, the latest main-branch checks
+(push run 50675869009, 2026-12-20T20:27Z) report **SonarQube Cloud: success**
+and SonarCloud Code Analysis: success, alongside CI and gitleaks success
+(verified via `gh api .../commits/main/check-runs` on Dec 21, 2026). A green
+check run is not the same as a verified quality-gate dashboard view; confirm
+the SonarCloud dashboard gate conditions for the submission commit before
+claiming the gate passes. Note the earlier failure was superseded by PR #20,
+which was specifically a Sonar reliability fix.
