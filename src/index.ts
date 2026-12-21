@@ -63,3 +63,7 @@ export type { OutcomeKind } from "./memory/outcomes.ts";
 export { createOmegaLabPlanner } from "./lab/omega-planner.ts";
 export { createPatchEvaluator } from "./lab/patch-evaluator.ts";
 export { DeciderCouncil } from "./lab/decider.ts";
+export { createTirionEvaluator } from "./lab/tirion-evaluator.ts";
+export type { TirionArenaOptions, TirionExecution, ArenaVerification } from "./lab/tirion-evaluator.ts";
+export { attestationEvidence, evidenceBindsCandidate } from "./lab/candidate-attestation.ts";
+export type { CandidateAttestation } from "./lab/candidate-attestation.ts";
