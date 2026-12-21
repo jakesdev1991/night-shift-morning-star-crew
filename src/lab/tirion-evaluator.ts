@@ -42,6 +42,13 @@ export interface TirionArenaOptions {
    * "none" requires NIGHT_SHIFT_ALLOW_UNSANDBOXED=1 and is for supervised use only.
    */
   sandbox?: "bwrap" | "none";
+  /**
+   * The injected executor runs with host privileges unless it is itself
+   * sandboxed (see createSandboxedTirionExecutor). Set true only for a
+   * sandboxed or otherwise trusted executor (e.g. tests with fakes).
+   * Refuses to run otherwise.
+   */
+  trustedExecutor?: boolean;
 }
 
 interface ArenaRecord {
@@ -76,6 +83,11 @@ async function storeRecord(dir: string, record: ArenaRecord): Promise<void> {
 }
 
 export function createTirionEvaluator(options: TirionArenaOptions): (candidate: LabCandidate) => Promise<CandidateEvaluation> {
+  if (options.trustedExecutor !== true && process.env.NIGHT_SHIFT_ALLOW_UNSANDBOXED_TIRION !== "1") {
+    throw new Error(
+      "refusing to run an unsandboxed Tirion executor: pass trustedExecutor: true for a sandboxed/known executor (see createSandboxedTirionExecutor) or set NIGHT_SHIFT_ALLOW_UNSANDBOXED_TIRION=1 for supervised use",
+    );
+  }
   const timeout = options.testCommand.timeoutMs ?? 120_000;
   if (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > 1_800_000) {
     throw new Error("invalid test timeout");

@@ -40,6 +40,7 @@ test("candidate is committed, attested, and gates bound to its commit", async ()
   const evaluator = createTirionEvaluator({
     repo,
     baseCommit: base,
+    trustedExecutor: true,
     execute: async (worktree) => {
       executions += 1;
       await writeFile(join(worktree, "feature.txt"), "implemented\n");
@@ -64,6 +65,7 @@ test("stale (unpinned) sonar evidence is failed closed", async () => {
   const evaluator = createTirionEvaluator({
     repo,
     baseCommit: base,
+    trustedExecutor: true,
     execute: async (worktree) => { await writeFile(join(worktree, "feature.txt"), "x\n"); return {}; },
     testCommand: { file: "node", args: ["-e", "process.exit(0)"] },
     verify: async () => verifyWith(undefined)(), // evidence without candidate SHA
@@ -80,6 +82,7 @@ test("failing tests produce a failing tests gate", async () => {
   const evaluator = createTirionEvaluator({
     repo,
     baseCommit: base,
+    trustedExecutor: true,
     execute: async (worktree) => { await writeFile(join(worktree, "feature.txt"), "x\n"); return {}; },
     testCommand: { file: "node", args: ["-e", "process.exit(1)"] },
     verify: async (_c, att) => verifyWith(att)(),
@@ -96,6 +99,7 @@ test("state dir resumes without re-executing a completed candidate", async () =>
     repo,
     baseCommit: base,
     stateDir,
+    trustedExecutor: true,
     execute: async (worktree) => { executions += 1; await writeFile(join(worktree, "feature.txt"), "x\n"); return {}; },
     testCommand: { file: "node", args: ["-e", "process.exit(0)"] },
     verify: async (_c, att) => verifyWith(att)(),

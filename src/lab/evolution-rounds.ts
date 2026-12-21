@@ -55,6 +55,8 @@ export interface EvolutionRoundsDeps {
   synthesize: (proposals: OmegaProposal[], critiques: PeerCritique[], context: string) => Promise<SynthesisOutput>;
   evaluate: (candidate: LabCandidate) => Promise<CandidateEvaluation>;
   maxCandidates?: number;
+  /** Optional sink for per-stage events (wired to the run log by callers). */
+  onEvent?: (type: string, data: Record<string, unknown>) => void | Promise<void>;
 }
 
 export interface EvolutionRoundsResult {
@@ -78,19 +80,27 @@ function validateCritique(c: PeerCritique): string[] {
 
 /** Run independent proposals → peer critique → synthesis → gated tournament. */
 export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<EvolutionRoundsResult> {
-  const { mission, context } = deps;
+  const { mission, context, onEvent } = deps;
   if (!mission.goal.trim() || !mission.baseCommit.trim()) {
     throw new Error("mission requires a goal and base commit");
   }
+  const emit = async (type: string, data: Record<string, unknown>) => {
+    try {
+      await onEvent?.(type, data);
+    } catch {
+      // Logging must never kill the run; the log itself is verified elsewhere.
+    }
+  };
 
+  try {
   // Round 1 — independent proposals, one per role, in parallel.
-  const proposals: OmegaProposal[] = (
-    await Promise.all(
-      OMEGA_ROLES.map(async (role) => {
-        const raw = await deps.propose(role, context);
-        return { ...raw, id: `proposal-${role}`, role };
-      }),
-    )
+  const proposals: OmegaProposal[] = await Promise.all(
+    OMEGA_ROLES.map(async (role) => {
+      const raw = await deps.propose(role, context);
+      const proposal = { ...raw, id: `proposal-${role}`, role };
+      await emit("evolution.proposal", { id: proposal.id, role, changes: proposal.changes.map((c) => c.path) });
+      return proposal;
+    }),
   );
 
   // Round 2 — each proposal is critiqued by every other role; citations required.
@@ -100,6 +110,7 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
       if (critic === proposal.role) continue;
       const raw = await deps.critique(critic, proposal, context);
       critiques.push({ ...raw, proposalId: proposal.id, criticRole: critic });
+      await emit("evolution.critique", { proposalId: proposal.id, critic, verdict: raw.verdict, citations: raw.citations });
     }
   }
   const citationProblems = critiques.flatMap(validateCritique);
@@ -109,11 +120,19 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
 
   // Round 3 — synthesis; originals preserved verbatim by construction.
   const synthesis = await deps.synthesize(proposals, critiques, context);
-  if (synthesis.originals.length !== proposals.length) {
-    throw new Error("synthesis must preserve all original proposals");
+  // Provenance: originals must round-trip unchanged, and every parent
+  // reference must point at a real proposal.
+  if (JSON.stringify(synthesis.originals) !== JSON.stringify(proposals)) {
+    throw new Error("synthesis must preserve the original proposals verbatim");
   }
+  const proposalIds = new Set(proposals.map((p) => p.id));
   for (const variant of synthesis.variants) {
     if (!variant.rationale.trim()) throw new Error(`synthesis variant ${variant.kind} missing rationale`);
+    if (variant.parentProposalIds.length === 0) throw new Error(`synthesis variant ${variant.kind} has no parent proposals`);
+    for (const parent of variant.parentProposalIds) {
+      if (!proposalIds.has(parent)) throw new Error(`synthesis variant ${variant.kind} references unknown proposal ${parent}`);
+    }
+    await emit("evolution.variant", { kind: variant.kind, parents: variant.parentProposalIds });
   }
 
   // Round 4 — candidates from synthesis compete; measurement decides; gates are absolute.
@@ -131,5 +150,10 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
     evaluate: deps.evaluate,
   });
 
+  await emit("evolution.tournament", { status: tournament.status, winner: tournament.winnerId, decisions: tournament.candidates.map((c) => `${c.candidate.id}:${c.decision}`) });
   return { proposals, critiques, synthesis, tournament };
+  } catch (error) {
+    await emit("evolution.failed", { error: error instanceof Error ? error.message : String(error) });
+    throw error;
+  }
 }

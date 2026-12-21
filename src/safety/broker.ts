@@ -16,6 +16,13 @@ export interface BrokerConfig {
   maxRateQueueLength?: number;
   rateQueueTimeoutMs?: number;
   preflight?: () => Promise<boolean>;
+  /**
+   * Policy when a call fails after reservation: "charge" (default) counts the
+   * full reservation as spent (provider may have consumed it); "release"
+   * returns it. Use "release" only when the call provably never reached the
+   * provider.
+   */
+  onUncertainOutcome?: "charge" | "release";
 }
 
 export interface ModelCallEstimate {
@@ -52,6 +59,7 @@ export class SafetyBroker {
   private readonly maxRateQueueLength: number;
   private readonly rateQueueTimeoutMs: number;
   private readonly preflight?: () => Promise<boolean>;
+  private readonly onUncertainOutcome: "charge" | "release";
 
   constructor(config: BrokerConfig) {
     this.stateFile = config.stateFile;
@@ -59,6 +67,7 @@ export class SafetyBroker {
     this.maxRateQueueLength = config.maxRateQueueLength ?? 32;
     this.rateQueueTimeoutMs = config.rateQueueTimeoutMs ?? 120_000;
     this.preflight = config.preflight;
+    this.onUncertainOutcome = config.onUncertainOutcome ?? "charge";
     this.budget = new BudgetController({
       maxTokens: config.maxTokens,
       maxUsd: config.maxUsd,
@@ -102,7 +111,7 @@ export class SafetyBroker {
     estimate: ModelCallEstimate,
     call: () => Promise<{ result: T; actualTokens: number; actualUsd: number }>,
     agentId = "default",
-    options: { signal?: AbortSignal } = {},
+    options: { signal?: AbortSignal; uncertainOutcome?: "charge" | "release" } = {},
   ): Promise<T> {
     if (killSwitchEngaged(process.env, this.killSwitchFile)) {
       throw new Error("kill switch engaged: model calls stopped");
@@ -110,6 +119,7 @@ export class SafetyBroker {
     if (this.preflight && !(await this.preflight())) {
       throw new Error("preflight failed: model call refused");
     }
+    const onUncertainOutcome = options.uncertainOutcome ?? this.onUncertainOutcome;
     await this.limiter.acquire({
       maxQueueLength: this.maxRateQueueLength,
       timeoutMs: this.rateQueueTimeoutMs,
@@ -134,11 +144,22 @@ export class SafetyBroker {
       }
       return result;
     } catch (err) {
-      // Release only if the reservation is still open (commit may have run).
-      try {
-        this.budget.release(reservation.id);
-      } catch {
-        // Commit already removed it; the original error stands.
+      // Uncertain outcome: the provider may have consumed resources before
+      // failing. Default policy charges the reservation in full rather than
+      // releasing it; callers that know no request was attempted may opt out.
+      if (onUncertainOutcome === "charge") {
+        try {
+          this.budget.commit(reservation.id, estimate.tokens, estimate.usd);
+        } catch {
+          // Commit may already have run, or the reservation was reaped;
+          // either way the original error stands.
+        }
+      } else {
+        try {
+          this.budget.release(reservation.id);
+        } catch {
+          // Commit already removed it; the original error stands.
+        }
       }
       throw err;
     }
