@@ -53,8 +53,8 @@ export async function verifyCandidateSonar(options: SonarVerifyOptions): Promise
   if (analyses.length === 0) return fail("no Sonar analysis exists for the candidate commit");
   const analysis = analyses[0];
   if (!analysis.key) return fail("analysis record missing id");
-  if (analysis.revision && analysis.revision !== att.candidateCommit) {
-    return fail(`analysis revision mismatch: ${analysis.revision}`);
+  if (analysis.revision !== att.candidateCommit) {
+    return fail(`analysis revision missing or mismatched: ${analysis.revision ?? "none"}`);
   }
 
   let gateStatus: string | undefined;

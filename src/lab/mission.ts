@@ -81,16 +81,8 @@ export async function runEvolutionMission(options: {
       synthesize: options.native.synthesize,
       evaluate: options.native.evaluate ?? options.evaluate,
       maxCandidates: options.maxCandidates,
+      onEvent: options.runLog ? async (type, data) => { await options.runLog!.append(type, data); } : undefined,
     });
-    for (const proposal of evolution.proposals) {
-      await options.runLog?.append("evolution.proposal", { id: proposal.id, role: proposal.role, changes: proposal.changes.map((c) => c.path) });
-    }
-    for (const critique of evolution.critiques) {
-      await options.runLog?.append("evolution.critique", { proposalId: critique.proposalId, critic: critique.criticRole, verdict: critique.verdict, citations: critique.citations });
-    }
-    for (const variant of evolution.synthesis.variants) {
-      await options.runLog?.append("evolution.variant", { kind: variant.kind, parents: variant.parentProposalIds });
-    }
     const tournament = evolution.tournament;
     await options.runLog?.append("mission.tournament", { status: tournament.status, winner: tournament.winnerId, decisions: tournament.candidates.map((c) => `${c.candidate.id}:${c.decision}`) });
     const decision = options.decider ? await options.decider.choose(tournament, options.signal) : null;

@@ -15,7 +15,18 @@ It still does **not** merge code, and no live provider or unattended Tirion
 run has been performed. `runEvolutionMission` with the `native` option is the
 supported production path; the single-shot planner remains as a test adapter.
 Tirion remains reservation-only metered (`TIRION_PER_CALL_METERING === false`)
-and must not be run unattended.
+and must not be run unattended. The arena can now execute the candidate's
+test suite inside bubblewrap, and `createSandboxedTirionExecutor` runs the
+Tirion CLI itself inside bubblewrap (read-only root, tmpfs HOME, writable
+worktree, scrubbed environment, network on by default because Tirion needs
+its provider). `createTirionEvaluator` refuses unsandboxed injected
+executors unless `trustedExecutor: true` is passed explicitly. The broker
+charges the full reservation on failure by default (uncertain provider
+outcome); `onUncertainOutcome: "release"` opts out and is only appropriate
+when the provider was provably never called. Synthesis output is validated
+against the actual proposals (verbatim originals, parent IDs must exist),
+and evolution stages emit run-log events (proposals, critiques, variants,
+tournament, failures) as they happen.
 
 ## Competition and replay
 

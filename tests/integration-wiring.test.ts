@@ -103,6 +103,16 @@ test("candidate sonar verification fails closed", async () => {
   assert.equal(noAnalysis.ok, false);
   assert.match(noAnalysis.reason, /no Sonar analysis/);
 
+  const missingRevision = await verifyCandidateSonar({
+    projectKey: "k", token: "t", attestation,
+    fetchImpl: ((url: string) => {
+      if (url.includes("project_analyses")) return Promise.resolve({ ok: true, status: 200, json: async () => ({ analyses: [{ key: "A3" }] }) });
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({ projectStatus: { status: "OK" } }) });
+    }) as never,
+  });
+  assert.equal(missingRevision.ok, false);
+  assert.match(missingRevision.reason, /revision/);
+
   const redGate = await verifyCandidateSonar({
     projectKey: "k", token: "t", attestation,
     fetchImpl: ((url: string) => {

@@ -89,5 +89,29 @@ test("synthesis must preserve all original proposals", async () => {
       originals: [],
     }),
   });
-  await assert.rejects(() => runOmegaEvolution(deps), /preserve all original/);
+  await assert.rejects(() => runOmegaEvolution(deps), /verbatim/);
+});
+
+test("synthesis with unknown parent id is rejected", async () => {
+  const deps = makeDeps({
+    synthesize: async (proposals) => ({
+      variants: [
+        { kind: "synthesized", description: "x", parentProposalIds: ["proposal-nope"], retained: [], discarded: [], combined: [], rationale: "r" },
+      ],
+      originals: proposals,
+    }),
+  });
+  await assert.rejects(() => runOmegaEvolution(deps), /unknown proposal/);
+});
+
+test("synthesis with non-verbatim originals is rejected", async () => {
+  const deps = makeDeps({
+    synthesize: async (proposals) => ({
+      variants: [
+        { kind: "synthesized", description: "x", parentProposalIds: ["proposal-architect"], retained: [], discarded: [], combined: [], rationale: "r" },
+      ],
+      originals: [...proposals].reverse(),
+    }),
+  });
+  await assert.rejects(() => runOmegaEvolution(deps), /verbatim/);
 });

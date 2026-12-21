@@ -13,7 +13,7 @@ test("broker runs a call and commits actuals", async () => {
   assert.equal(broker.budget.snapshot().committedTokens, 90);
 });
 
-test("broker releases reservation when the call fails", async () => {
+test("broker charges the reservation by default when the call fails (uncertain outcome)", async () => {
   const broker = new SafetyBroker({ maxTokens: 1000, maxUsd: 1, maxRpm: 10 });
   await assert.rejects(
     broker.run({ tokens: 100, usd: 0.1 }, async () => {
@@ -21,7 +21,22 @@ test("broker releases reservation when the call fails", async () => {
     }),
     /provider down/,
   );
+  const snap = broker.budget.snapshot();
+  assert.equal(snap.openReservations, 0);
+  assert.equal(snap.committedTokens, 100);
+  assert.equal(snap.committedUsd, 0.1);
+});
+
+test("broker releases reservation on failure only when explicitly opted out", async () => {
+  const broker = new SafetyBroker({ maxTokens: 1000, maxUsd: 1, maxRpm: 10, onUncertainOutcome: "release" });
+  await assert.rejects(
+    broker.run({ tokens: 100, usd: 0.1 }, async () => {
+      throw new Error("provider never called");
+    }),
+    /provider never called/,
+  );
   assert.equal(broker.budget.snapshot().openReservations, 0);
+  assert.equal(broker.budget.snapshot().committedTokens, 0);
 });
 
 test("broker hard-stops before calling when budget is exhausted", async () => {

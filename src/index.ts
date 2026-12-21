@@ -91,3 +91,4 @@ export type { BrokeredEvolution } from "./lab/brokered-evolution.ts";
 export { verifyCandidateSonar } from "./verification/candidate-sonar.ts";
 export type { SonarVerification, SonarVerifyOptions } from "./verification/candidate-sonar.ts";
 export { bwrapAvailable, resolveSandbox, sandboxCommand } from "./execution/sandbox.ts";
+export { createSandboxedTirionExecutor, buildTirionSandboxArgs } from "./execution/tirion-sandbox.ts";
