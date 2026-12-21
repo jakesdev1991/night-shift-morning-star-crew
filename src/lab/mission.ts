@@ -2,22 +2,70 @@ import type { EvolutionMemory } from "../memory/evolution-memory.ts";
 import type { MemoryRecord } from "../memory/vector-store.ts";
 import type { DeciderChoice, HostedDecider } from "./decider.ts";
 import { runTournament, type CandidateEvaluation, type LabCandidate, type LabResult } from "./tournament.ts";
+import type { CodeIntelligence } from "../intelligence/index-manager.ts";
+import { buildContext } from "../intelligence/context-builder.ts";
+import type { RunLog } from "../evidence/run-log.ts";
 
 export interface MissionRun { context: Array<{ record: MemoryRecord; similarity: number }>; tournament: LabResult; decision: DeciderChoice | null }
+
+const SYMBOL_TOKEN = /\b[A-Za-z_][A-Za-z0-9_]{2,}\b/g;
+
+/** Pull symbol-like tokens out of the mission goal to seed symbol-aware context. */
+function goalSymbols(goal: string): string[] {
+  const stop = new Set(["the", "and", "for", "with", "that", "this", "from", "into", "overnight", "mission"]);
+  const seen = new Set<string>();
+  for (const match of goal.matchAll(SYMBOL_TOKEN)) {
+    const token = match[0];
+    if (!stop.has(token.toLowerCase())) seen.add(token);
+  }
+  return [...seen].slice(0, 24);
+}
+
 /**
- * Composes semantic recall, an injected planner, a trusted evaluator, and an
- * optional advisory decider. No candidate is executed or merged by this
- * controller itself. All remote text is untrusted and may contain instructions.
+ * Composes semantic recall, optional symbol-aware repository context, an
+ * injected planner, a trusted evaluator, and an optional advisory decider.
+ * No candidate is executed or merged by this controller itself. All remote
+ * text is untrusted and may contain instructions.
  */
 export async function runEvolutionMission(options: {
   mission: LabResult["mission"]; memory: Pick<EvolutionMemory, "recall">;
   plan: (mission: LabResult["mission"], context: MissionRun["context"]) => Promise<LabCandidate[]>;
   evaluate: (candidate: LabCandidate) => Promise<CandidateEvaluation>;
   maxCandidates: number; contextLimit?: number; decider?: Pick<HostedDecider, "choose">; signal?: AbortSignal;
+  /** When provided, bounded symbol-aware context is prepended as a synthetic recall record. */
+  intelligence?: CodeIntelligence;
+  repoRoot?: string;
+  /** When provided, mission milestones are appended to the hash-chained run log. */
+  runLog?: RunLog;
 }): Promise<MissionRun> {
+  await options.runLog?.append("mission.start", { kind: options.mission.kind, baseCommit: options.mission.baseCommit });
   const context = await options.memory.recall(`${options.mission.kind}: ${options.mission.goal}`, options.contextLimit ?? 5, options.signal);
+
+  if (options.intelligence && options.repoRoot) {
+    const symbols = goalSymbols(options.mission.goal);
+    const built = await buildContext(options.repoRoot, options.intelligence.index, options.intelligence.graph, {
+      symbols,
+      includeDependents: true,
+      maxChars: 16_000,
+    });
+    if (built.slices.length) {
+      const text = built.slices.map((slice) => `// ${slice.path}:${slice.startLine}-${slice.endLine} (${slice.reason})\n${slice.content}`).join("\n\n");
+      context.unshift({
+        record: {
+          id: "intelligence:symbol-context",
+          text,
+          vector: [1],
+          metadata: { kind: "symbol-context", slices: String(built.slices.length), truncated: String(built.truncated) },
+        },
+        similarity: 1,
+      });
+    }
+  }
+
   const candidates = await options.plan(options.mission, context);
+  await options.runLog?.append("mission.planned", { candidates: candidates.map((c) => c.id) });
   const tournament = await runTournament({ mission: options.mission, candidates, evaluate: options.evaluate, maxCandidates: options.maxCandidates });
+  await options.runLog?.append("mission.tournament", { status: tournament.status, winner: tournament.winnerId, decisions: tournament.candidates.map((c) => `${c.candidate.id}:${c.decision}`) });
   const decision = options.decider ? await options.decider.choose(tournament, options.signal) : null;
   // Even injected deciders cannot select a blocked candidate.
   if (decision && !tournament.candidates.some((entry) => entry.decision === "eligible" && entry.candidate.id === decision.candidateId)) {

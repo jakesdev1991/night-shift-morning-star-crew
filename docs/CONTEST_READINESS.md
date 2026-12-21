@@ -44,6 +44,19 @@ npm run broker:status
 - [ ] SonarQube gate status checked on the submission commit
 - [ ] Highest-priority blocker named for the next work session
 
+## Status update (Dec 21, evening)
+
+Merged to main: PR #21 (evidence spine + code intelligence), PR #22
+(multi-round Omega evolution), PR #23 (Tirion candidate arena with
+commit-bound gates). Main is green (149/149 tests). Candidate gate
+evidence must now cite the candidate commit + diff SHA-256 or it fails
+closed; stale Sonar-from-main cannot certify a candidate. Pull-the-plug
+drill passes locally. Symbol-aware context is wired into
+runEvolutionMission via the optional `intelligence` option; the run log
+chains into the mission via `runLog`. Tirion remains NOT per-call
+metered (`TIRION_PER_CALL_METERING === false`, enforced by test);
+unattended Tirion remains blocked.
+
 ## Highest-priority blockers (engineering-first audit)
 
 1. **Per-call spend enforcement** — the Omega wrapper now retains the

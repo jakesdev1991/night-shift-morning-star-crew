@@ -4,9 +4,19 @@ import type { SafetyBroker } from "../safety/broker.ts";
 
 const execFileAsync = promisify(execFile);
 
+/**
+ * Per-call metering status for Tirion. The broker reserves a fixed launch
+ * allowance, but Tirion's internal provider requests are not metered
+ * per call. This constant is load-bearing documentation enforced by tests:
+ * it must remain false until a verified per-call accounting path exists.
+ */
+export const TIRION_PER_CALL_METERING = false as const;
+
 export interface TirionResult {
   stdout: string;
   stderr: string;
+  /** Always "reservation-only" until per-call metering is verified. Never "metered". */
+  metering: "reservation-only";
 }
 
 export interface TirionEstimate {
@@ -82,7 +92,7 @@ export async function runTirion(
       maxBuffer: 16 * 1024 * 1024,
       env: scrubEnv(env),
     });
-    return { stdout, stderr };
+    return { stdout, stderr, metering: "reservation-only" };
   };
 
   if (!broker) return spawn();
@@ -97,7 +107,7 @@ export async function runTirion(
       // usage. This is accounting for the launch allocation, NOT proof
       // that Tirion's internal provider spend is metered or bounded.
       return {
-        result: { stdout, stderr },
+        result: { stdout, stderr, metering: "reservation-only" },
         actualTokens: estimate.tokens,
         actualUsd: estimate.usd,
       };
