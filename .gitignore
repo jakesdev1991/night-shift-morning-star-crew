@@ -15,3 +15,4 @@ coverage/
 # Semantic memory can contain source, prompts, and other sensitive content.
 runs/*.vectors.json
 runs/*.vectors.json.*.tmp
+runs/*-broker-state.json*

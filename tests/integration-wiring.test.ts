@@ -74,7 +74,7 @@ test("brokered evolution parses model JSON strictly", async () => {
     cwd: ".",
     runAgent: async (role) => {
       if (role.includes("architect")) return JSON.stringify({ summary: "s", changes: [{ path: "src/b.ts", description: "d" }], risks: [], evidenceRefs: ["src/b.ts"] });
-      if (role.startsWith("omega-performance") || role.startsWith("omega-reliability") || role.startsWith("omega-simplicity") || role.startsWith("omega-adversarial")) {
+      if (role.includes("performance") || role.includes("reliability") || role.includes("simplicity") || role.includes("adversarial")) {
         return JSON.stringify({ weaknesses: ["w"], missingConsiderations: [], citations: ["src/b.ts"], verdict: "challenge" });
       }
       return "{}";

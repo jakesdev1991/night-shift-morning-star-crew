@@ -77,6 +77,26 @@ unattended Tirion remains blocked.
 - Still true: Tirion per-call metering does not exist; unattended Tirion
   remains blocked. The six-hour run has not happened.
 
+## Smoke #2 findings (Dec 21, post-#28)
+
+Second live smoke: 1/5 roles produced a usable proposal (reliability),
+two were quarantined (empty changes), two hit the budget cap in retries,
+$3.92 spent, drain never called (smoke runner did not pass settle) — all
+addressable in PR targeting token waste and settlement proof:
+
+- Role output contracts now require non-empty changes or an explicit
+  {decline: true} decline; declines are recorded and do not consume retries.
+- Per-stage output budgets (proposal 1500 / critique 700 / synthesis 2048
+  tokens); one cheap repair pass on malformed output instead of a full
+  re-generation; broker hard-stops are never retried.
+- Morning report now counts proposals/critiques/variants as completed
+  stages, surfaces declined proposals, retries, tournament outcome, and
+  verifies the log chain (integrity line in Notes).
+- Smoke runner drains the broker before writing the report and uses HEAD
+  as the base commit; local recall reads prior logs.
+- Still true: critique and synthesis have NOT been exercised live;
+  six-hour run not started; candidate implementation (Tirion) out of scope.
+
 ## Highest-priority blockers (engineering-first audit)
 
 1. **Per-call spend enforcement** — the Omega wrapper now retains the
