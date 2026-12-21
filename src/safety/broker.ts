@@ -83,7 +83,7 @@ export class SafetyBroker {
     return new SafetyBroker({
       maxTokens: num(env.NIGHT_SHIFT_BUDGET_TOKENS, 200_000),
       maxUsd: num(env.NIGHT_SHIFT_BUDGET_USD, 5),
-      maxRpm: num(env.NIGHT_SHIFT_MAX_RPM, 32),
+      maxRpm: num(env.NIGHT_SHIFT_MAX_RPM, 40),
       stateFile: env.NIGHT_SHIFT_STATE_FILE ?? "runs/broker-state.json",
       reservationTtlMs: num(env.NIGHT_SHIFT_RESERVATION_TTL_MS, 10 * 60_000),
       perAgentMaxTokens: env.NIGHT_SHIFT_PER_AGENT_TOKENS

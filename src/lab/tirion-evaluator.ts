@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile, rename } from "node:fs/promise
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { attestationEvidence, evidenceBindsCandidate, sha256, type CandidateAttestation } from "./candidate-attestation.ts";
+import { resolveSandbox, sandboxCommand } from "../execution/sandbox.ts";
 import type { CandidateEvaluation, LabCandidate, LabGate } from "./tournament.ts";
 
 const exec = promisify(execFile);
@@ -35,6 +36,12 @@ export interface TirionArenaOptions {
   /** Directory for resumable per-candidate records. Omit to disable resume. */
   stateDir?: string;
   keepWorktree?: boolean;
+  /**
+   * OS sandbox for the candidate test command. "bwrap" (default when
+   * available): read-only root, writable worktree + /tmp, no network.
+   * "none" requires NIGHT_SHIFT_ALLOW_UNSANDBOXED=1 and is for supervised use only.
+   */
+  sandbox?: "bwrap" | "none";
 }
 
 interface ArenaRecord {
@@ -108,8 +115,12 @@ export function createTirionEvaluator(options: TirionArenaOptions): (candidate: 
       let testsPassed = false;
       let testExit: number | null = null;
       let testOutput = "";
+      const sandboxMode = resolveSandbox(options.sandbox);
+      const testCmd = sandboxMode === "bwrap"
+        ? sandboxCommand(worktree, options.testCommand.file, options.testCommand.args)
+        : { file: options.testCommand.file, args: options.testCommand.args };
       try {
-        const test = await exec(options.testCommand.file, options.testCommand.args, { cwd: worktree, timeout, maxBuffer: 1_000_000 });
+        const test = await exec(testCmd.file, testCmd.args, { cwd: worktree, timeout, maxBuffer: 1_000_000 });
         testsPassed = true;
         testExit = 0;
         testOutput = `${test.stdout}${test.stderr}`;

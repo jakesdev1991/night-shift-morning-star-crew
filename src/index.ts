@@ -86,3 +86,8 @@ export type { BuiltContext, ContextRequest, ContextSlice } from "./intelligence/
 export { buildCodeIntelligence } from "./intelligence/index-manager.ts";
 export type { CodeIntelligence } from "./intelligence/index-manager.ts";
 export { TIRION_PER_CALL_METERING } from "./execution/tirion.ts";
+export { createBrokeredEvolution } from "./lab/brokered-evolution.ts";
+export type { BrokeredEvolution } from "./lab/brokered-evolution.ts";
+export { verifyCandidateSonar } from "./verification/candidate-sonar.ts";
+export type { SonarVerification, SonarVerifyOptions } from "./verification/candidate-sonar.ts";
+export { bwrapAvailable, resolveSandbox, sandboxCommand } from "./execution/sandbox.ts";

@@ -24,6 +24,7 @@ export class RunLog {
   private tail: string = GENESIS;
   private seq = 0;
   private loaded = false;
+  private queue: Promise<unknown> = Promise.resolve();
 
   private readonly path: string;
   readonly runId: string;
@@ -33,23 +34,42 @@ export class RunLog {
     this.runId = runId;
   }
 
+  /**
+   * Open (or create) the log. An existing log is fully re-verified before
+   * any append is allowed: a corrupted or truncated history is a hard error,
+   * never a silent continuation.
+   */
   private async load(): Promise<void> {
     if (this.loaded) return;
+    let raw: string | null = null;
     try {
-      const raw = await readFile(this.path, "utf8");
+      raw = await readFile(this.path, "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    if (raw !== null && raw.trim()) {
+      const verification = await verifyRunLog(this.path);
+      if (!verification.valid) {
+        throw new Error(`run log failed integrity check; refusing to append: ${verification.errors.join("; ")}`);
+      }
       for (const line of raw.split("\n")) {
         if (!line.trim()) continue;
         const event = JSON.parse(line) as RunEvent;
         this.tail = event.hash;
         this.seq = event.seq;
       }
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
     this.loaded = true;
   }
 
-  async append(type: string, data: Record<string, unknown> = {}): Promise<RunEvent> {
+  /** Append an event. Appends are serialized within this process. */
+  append(type: string, data: Record<string, unknown> = {}): Promise<RunEvent> {
+    const op = this.queue.then(() => this.appendNow(type, data));
+    this.queue = op.catch(() => undefined);
+    return op;
+  }
+
+  private async appendNow(type: string, data: Record<string, unknown>): Promise<RunEvent> {
     await this.load();
     await mkdir(dirname(this.path), { recursive: true });
     const safeData = JSON.parse(redact(JSON.stringify(data))) as Record<string, unknown>;

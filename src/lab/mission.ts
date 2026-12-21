@@ -5,8 +5,9 @@ import { runTournament, type CandidateEvaluation, type LabCandidate, type LabRes
 import type { CodeIntelligence } from "../intelligence/index-manager.ts";
 import { buildContext } from "../intelligence/context-builder.ts";
 import type { RunLog } from "../evidence/run-log.ts";
+import { runOmegaEvolution, type EvolutionRoundsDeps, type EvolutionRoundsResult } from "./evolution-rounds.ts";
 
-export interface MissionRun { context: Array<{ record: MemoryRecord; similarity: number }>; tournament: LabResult; decision: DeciderChoice | null }
+export interface MissionRun { context: Array<{ record: MemoryRecord; similarity: number }>; tournament: LabResult; decision: DeciderChoice | null; evolution?: EvolutionRoundsResult }
 
 const SYMBOL_TOKEN = /\b[A-Za-z_][A-Za-z0-9_]{2,}\b/g;
 
@@ -37,6 +38,13 @@ export async function runEvolutionMission(options: {
   repoRoot?: string;
   /** When provided, mission milestones are appended to the hash-chained run log. */
   runLog?: RunLog;
+  /**
+   * When provided, the multi-round Omega evolution (proposals -> peer
+   * critique -> synthesis -> gated tournament) replaces the single-shot
+   * planner as the candidate source. The injected evaluator still decides;
+   * measurement and gates, never the model, pick the winner.
+   */
+  native?: Pick<EvolutionRoundsDeps, "propose" | "critique" | "synthesize"> & { evaluate?: EvolutionRoundsDeps["evaluate"] };
 }): Promise<MissionRun> {
   await options.runLog?.append("mission.start", { kind: options.mission.kind, baseCommit: options.mission.baseCommit });
   const context = await options.memory.recall(`${options.mission.kind}: ${options.mission.goal}`, options.contextLimit ?? 5, options.signal);
@@ -60,6 +68,36 @@ export async function runEvolutionMission(options: {
         similarity: 1,
       });
     }
+  }
+
+  if (options.native) {
+    const contextText = context.map((entry) => entry.record.text).join("\n\n").slice(0, 30_000);
+    await options.runLog?.append("mission.evolution.start", { roles: 5 });
+    const evolution = await runOmegaEvolution({
+      mission: options.mission,
+      context: contextText,
+      propose: options.native.propose,
+      critique: options.native.critique,
+      synthesize: options.native.synthesize,
+      evaluate: options.native.evaluate ?? options.evaluate,
+      maxCandidates: options.maxCandidates,
+    });
+    for (const proposal of evolution.proposals) {
+      await options.runLog?.append("evolution.proposal", { id: proposal.id, role: proposal.role, changes: proposal.changes.map((c) => c.path) });
+    }
+    for (const critique of evolution.critiques) {
+      await options.runLog?.append("evolution.critique", { proposalId: critique.proposalId, critic: critique.criticRole, verdict: critique.verdict, citations: critique.citations });
+    }
+    for (const variant of evolution.synthesis.variants) {
+      await options.runLog?.append("evolution.variant", { kind: variant.kind, parents: variant.parentProposalIds });
+    }
+    const tournament = evolution.tournament;
+    await options.runLog?.append("mission.tournament", { status: tournament.status, winner: tournament.winnerId, decisions: tournament.candidates.map((c) => `${c.candidate.id}:${c.decision}`) });
+    const decision = options.decider ? await options.decider.choose(tournament, options.signal) : null;
+    if (decision && !tournament.candidates.some((entry) => entry.decision === "eligible" && entry.candidate.id === decision.candidateId)) {
+      throw new Error("decider selected an ineligible candidate");
+    }
+    return { context, tournament, decision, evolution };
   }
 
   const candidates = await options.plan(options.mission, context);
