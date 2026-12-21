@@ -57,6 +57,26 @@ chains into the mission via `runLog`. Tirion remains NOT per-call
 metered (`TIRION_PER_CALL_METERING === false`, enforced by test);
 unattended Tirion remains blocked.
 
+## Integration pass (Dec 21, late)
+
+- Mission controller can now run the native multi-round evolution path
+  (`runEvolutionMission({ native: ... })`) alongside the legacy planner
+  adapter; every proposal/critique/variant/gate is appended to the
+  hash-chained run log.
+- `createBrokeredEvolution` wires the five roles through the brokered
+  provider with strict JSON parsing; originals are preserved verbatim.
+- Candidate-specific Sonar verification (`verifyCandidateSonar`) fails
+  closed: no analysis for the candidate revision, or a non-OK gate, blocks
+  the candidate. A green main-branch gate no longer suffices.
+- Candidate test execution runs under bubblewrap (read-only root, writable
+  worktree + /tmp, no network) when available; `NIGHT_SHIFT_ALLOW_UNSANDBOXED=1`
+  is required to opt out.
+- RunLog now re-verifies the full chain before the first append and
+  serializes concurrent appends.
+- Broker default RPM is now 40, matching the intended global limit.
+- Still true: Tirion per-call metering does not exist; unattended Tirion
+  remains blocked. The six-hour run has not happened.
+
 ## Highest-priority blockers (engineering-first audit)
 
 1. **Per-call spend enforcement** — the Omega wrapper now retains the

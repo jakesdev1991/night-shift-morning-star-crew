@@ -1,10 +1,21 @@
 # Evolution Lab — experimental building blocks
 
 The lab supports both `repair` and `evolution` missions (features,
-performance, refactoring, or maintainability). It is **not yet an autonomous
-Omega/Tirion integration**: candidates, evaluations, regression tests, and
-gate evidence must be supplied by trusted adapters. It does not merge code.
-No live provider or Tirion run was performed to build this feature.
+performance, refactoring, or maintainability). Since PRs #21-#24 and the
+integration PR, it includes: a symbol-aware intelligence layer
+(`src/intelligence/`), a hash-chained append-only run log (`src/evidence/run-log.ts`),
+a multi-round Omega evolution engine (`src/lab/evolution-rounds.ts`, wired into
+`runEvolutionMission` via the `native` option), a brokered provider binding
+for the five roles (`src/lab/brokered-evolution.ts`), a Tirion candidate arena
+with commit-bound verification (`src/lab/tirion-evaluator.ts`),
+candidate-specific Sonar verification (`src/verification/candidate-sonar.ts`),
+and a bubblewrap sandbox for candidate test execution (`src/execution/sandbox.ts`).
+
+It still does **not** merge code, and no live provider or unattended Tirion
+run has been performed. `runEvolutionMission` with the `native` option is the
+supported production path; the single-shot planner remains as a test adapter.
+Tirion remains reservation-only metered (`TIRION_PER_CALL_METERING === false`)
+and must not be run unattended.
 
 ## Competition and replay
 
