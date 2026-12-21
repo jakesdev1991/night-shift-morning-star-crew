@@ -31,8 +31,8 @@ export function sandboxCommand(
   if (!existsSync(worktree)) throw new Error(`sandbox worktree does not exist: ${worktree}`);
   const bwrapArgs = [
     "--ro-bind", "/", "/",
-    "--bind", worktree, worktree,
     "--tmpfs", "/tmp",
+    "--bind", worktree, worktree,
     "--dev-bind", "/dev", "/dev",
     "--proc", "/proc",
     "--die-with-parent",
