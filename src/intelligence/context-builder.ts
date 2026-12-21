@@ -84,7 +84,7 @@ export async function buildContext(
     for (const file of [...wantedFiles]) {
       for (const dep of transitiveDependents(graph, file)) dependents.add(dep);
     }
-    for (const dep of [...dependents].sort()) {
+    for (const dep of [...dependents].sort((a, b) => a.localeCompare(b))) {
       const sigs = index.all().filter((s) => s.file === dep).map((s) => `${s.line}: ${s.signature ?? s.name}`);
       if (!sigs.length) continue;
       if (!push({ path: dep, startLine: 1, endLine: 1, content: sigs.join("\n"), reason: "dependent-signatures" })) break;

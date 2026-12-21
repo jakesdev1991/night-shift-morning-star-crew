@@ -23,12 +23,12 @@ export function analyzeImpact(
     affected.add(file);
     for (const dep of transitiveDependents(graph, file)) affected.add(dep);
   }
-  const affectedFiles = [...affected].sort();
+  const affectedFiles = [...affected].sort((a, b) => a.localeCompare(b));
   const affectedSymbols = index.all()
     .filter((s) => affected.has(s.file))
     .map((s) => ({ file: s.file, name: s.name, kind: s.kind as string }));
   const tests = affectedFiles.filter((f) => TEST_RE.test(f));
   const risk: ImpactReport["risk"] =
     affectedFiles.length > 15 ? "high" : affectedFiles.length > 5 ? "medium" : "low";
-  return { changedFiles: [...changedFiles].sort(), affectedFiles, affectedSymbols, tests, risk };
+  return { changedFiles: [...changedFiles].sort((a, b) => a.localeCompare(b)), affectedFiles, affectedSymbols, tests, risk };
 }

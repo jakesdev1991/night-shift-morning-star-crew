@@ -48,6 +48,6 @@ export async function buildRepositoryMap(root: string, maxFiles = 5000): Promise
   }
 
   await walk(root);
-  files.sort();
+  files.sort((a, b) => a.localeCompare(b));
   return { root, files, byDirectory, totalBytes };
 }
