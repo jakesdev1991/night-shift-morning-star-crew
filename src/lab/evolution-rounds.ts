@@ -93,24 +93,57 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
   };
 
   try {
-  // Round 1 — independent proposals, one per role, in parallel.
-  const proposals: OmegaProposal[] = await Promise.all(
-    OMEGA_ROLES.map(async (role) => {
-      const raw = await deps.propose(role, context);
-      const proposal = { ...raw, id: `proposal-${role}`, role };
-      await emit("evolution.proposal", { id: proposal.id, role, changes: proposal.changes.map((c) => c.path) });
-      return proposal;
-    }),
-  );
+  // Round 1 — independent proposals, one per role, in parallel. A role that
+  // fails validation is retried once; a role that fails twice is recorded
+  // and excluded. Every started call is awaited to settlement (allSettled),
+  // so no provider call is left running when the mission ends.
+  const proposeWithRetry = async (role: (typeof OMEGA_ROLES)[number]): Promise<OmegaProposal> => {
+    let lastError: unknown;
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      try {
+        const raw = await deps.propose(role, context);
+        const proposal = { ...raw, id: `proposal-${role}`, role };
+        if (attempt > 1) await emit("evolution.proposal_retry_succeeded", { role, attempt });
+        return proposal;
+      } catch (error) {
+        lastError = error;
+        await emit("evolution.proposal_retry", { role, attempt, error: error instanceof Error ? error.message : String(error) });
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error(String(lastError));
+  };
+  const settled = await Promise.allSettled(OMEGA_ROLES.map(proposeWithRetry));
+  const proposals: OmegaProposal[] = [];
+  const roleFailures: string[] = [];
+  for (const [index, outcome] of settled.entries()) {
+    const role = OMEGA_ROLES[index];
+    if (outcome.status === "fulfilled") {
+      proposals.push(outcome.value);
+      await emit("evolution.proposal", { id: outcome.value.id, role, changes: outcome.value.changes.map((c) => c.path) });
+    } else {
+      const message = outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason);
+      roleFailures.push(`${role}: ${message}`);
+      await emit("evolution.proposal_failed", { role, error: message });
+    }
+  }
+  if (proposals.length < 2) {
+    throw new Error(`insufficient proposals to continue: ${proposals.length}/5 roles succeeded (${roleFailures.join("; ") || "no roles ran"})`);
+  }
 
   // Round 2 — each proposal is critiqued by every other role; citations required.
   const critiques: PeerCritique[] = [];
+  // Critiques tolerate individual failure: a lost critic degrades review
+  // coverage, not the whole mission. Failures are logged, never silent.
   for (const proposal of proposals) {
     for (const critic of OMEGA_ROLES) {
       if (critic === proposal.role) continue;
-      const raw = await deps.critique(critic, proposal, context);
-      critiques.push({ ...raw, proposalId: proposal.id, criticRole: critic });
-      await emit("evolution.critique", { proposalId: proposal.id, critic, verdict: raw.verdict, citations: raw.citations });
+      try {
+        const raw = await deps.critique(critic, proposal, context);
+        critiques.push({ ...raw, proposalId: proposal.id, criticRole: critic });
+        await emit("evolution.critique", { proposalId: proposal.id, critic, verdict: raw.verdict, citations: raw.citations });
+      } catch (error) {
+        await emit("evolution.critique_failed", { proposalId: proposal.id, critic, error: error instanceof Error ? error.message : String(error) });
+      }
     }
   }
   const citationProblems = critiques.flatMap(validateCritique);

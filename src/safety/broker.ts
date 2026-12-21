@@ -165,6 +165,22 @@ export class SafetyBroker {
     }
   }
 
+  /**
+   * Wait until no reservations remain open or the timeout elapses. Use as a
+   * finalization barrier before declaring a run complete or writing a
+   * report: provider calls settle asynchronously, and a report written
+   * before settlement under-accounts spend.
+   */
+  async drain(timeoutMs = 30_000): Promise<{ drained: boolean; openReservations: number }> {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const open = this.budget.snapshot().openReservations;
+      if (open === 0) return { drained: true, openReservations: 0 };
+      if (Date.now() >= deadline) return { drained: false, openReservations: open };
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
+
   /** Reap crash-orphaned reservations. Returns how many were reaped. */
   recover(): number {
     return this.budget.reapStaleReservations();
