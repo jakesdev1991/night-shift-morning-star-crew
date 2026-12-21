@@ -118,3 +118,40 @@ test("failed tournament appears as a failure, not a silent pass", async () => {
   const report = await morningReportFromRunLog(logPath, { budgetTokensUsed: 0, budgetUsdUsed: 0 });
   assert.match(report, /no winner/);
 });
+
+test("declined proposals parse through the production parser", async () => {
+  const evo = createBrokeredEvolution({
+    broker: null as never,
+    provider: { id: "fake" } as never,
+    cwd: ".",
+    runAgent: async () => JSON.stringify({ decline: true, reason: "nothing worth changing" }),
+  });
+  const proposal = await evo.propose("simplicity", "ctx");
+  assert.equal(proposal.declined, true);
+  assert.equal(proposal.declineReason, "nothing worth changing");
+  assert.deepEqual(proposal.changes, []);
+});
+
+test("broker hard-stop errors are not retried inside propose", async () => {
+  let calls = 0;
+  const evo = createBrokeredEvolution({
+    broker: null as never,
+    provider: { id: "fake" } as never,
+    cwd: ".",
+    runAgent: async () => { calls += 1; throw new Error("broker hard stop: budget exhausted"); },
+  });
+  await assert.rejects(() => evo.propose("architect", "ctx"), /hard stop/);
+  assert.equal(calls, 1);
+});
+
+test("production wiring constructs without network and exposes the three stages", async () => {
+  const { echoModel } = await import("@future-agi/omega-core");
+  const evo = createBrokeredEvolution({
+    broker: { run: async () => { throw new Error("no calls expected"); } } as never,
+    provider: echoModel("echo"),
+    cwd: process.cwd(),
+  });
+  assert.equal(typeof evo.propose, "function");
+  assert.equal(typeof evo.critique, "function");
+  assert.equal(typeof evo.synthesize, "function");
+});
