@@ -63,3 +63,6 @@ export type { OutcomeKind } from "./memory/outcomes.ts";
 export { createOmegaLabPlanner } from "./lab/omega-planner.ts";
 export { createPatchEvaluator } from "./lab/patch-evaluator.ts";
 export { DeciderCouncil } from "./lab/decider.ts";
+export { runOmegaEvolution, OMEGA_ROLES } from "./lab/evolution-rounds.ts";
+export type { OmegaRole, OmegaProposal, PeerCritique, SynthesisVariant, SynthesisOutput, EvolutionRoundsDeps, EvolutionRoundsResult } from "./lab/evolution-rounds.ts";
+export { OMEGA_ROLE_BRIEFS, PEER_REVIEW_BRIEF, SYNTHESIS_BRIEF } from "./lab/evolution-roles.ts";

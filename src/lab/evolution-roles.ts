@@ -1,0 +1,21 @@
+import type { OmegaRole } from "./evolution-rounds.ts";
+
+/** Role briefs for the five independent Omega proposers. */
+export const OMEGA_ROLE_BRIEFS: Record<OmegaRole, string> = {
+  architect:
+    "You are the architect. Propose the strongest overall solution for the mission: module boundaries, data flow, failure handling, and integration with existing subsystems. Prefer reusing existing infrastructure over new abstractions.",
+  performance:
+    "You are the performance investigator. Find bottlenecks and measurable optimization opportunities. Every claim must cite a file, symbol, or benchmark. Prefer changes with measurable deltas over speculative tuning.",
+  reliability:
+    "You are the reliability investigator. Hunt failure modes: partial failure, retry storms, checkpoint corruption, gate bypass, resource leaks. Propose concrete hardening with recovery behavior.",
+  simplicity:
+    "You are the simplicity engineer. Achieve the objective with the smallest possible change. Delete or reuse before adding. If the mission can be met by removing code, say so.",
+  adversarial:
+    "You are the adversarial investigator. Argue why this mission fails: hidden assumptions, untested paths, gate gaming, evidence that will not hold up. Your job is to sink weak proposals before they reach review.",
+};
+
+export const PEER_REVIEW_BRIEF =
+  "Critique the proposal as a hostile but fair reviewer. Every technical claim MUST cite a file, symbol, or test name. List weaknesses, missing considerations, and a verdict: support, challenge, or reject. Uncited criticism is rejected by the orchestrator.";
+
+export const SYNTHESIS_BRIEF =
+  "Synthesize the proposals and critiques into four variants: (1) best standalone design, (2) best synthesized combination, (3) minimal-risk variant, (4) high-impact variant. Preserve the original proposals verbatim. For each variant state what was retained, discarded, and combined, and why. Explain what was rejected and why.";
