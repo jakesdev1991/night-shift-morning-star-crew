@@ -161,3 +161,68 @@ test("sandbox: candidate worktree is writable, host root is not", async (t) => {
   assert.equal((await readFile(join(worktree, "inside.txt"), "utf8")).trim(), "ok");
   assert.throws(() => resolveSandbox("none", {}), /NIGHT_SHIFT_ALLOW_UNSANDBOXED/);
 });
+
+test("brokered synthesize parses valid model output and preserves originals", async () => {
+  const proposal = { summary: "s", changes: [{ path: "src/b.ts", description: "d" }], risks: [], evidenceRefs: ["src/b.ts"] };
+  const originals = [
+    { id: "proposal-architect", role: "architect" as const, ...proposal },
+    { id: "proposal-performance", role: "performance" as const, ...proposal },
+  ];
+  const evo = createBrokeredEvolution({
+    broker: null as never,
+    provider: { id: "fake" } as never,
+    cwd: ".",
+    runAgent: async () => JSON.stringify({
+      variants: [
+        { kind: "synthesized", description: "combo", parentProposalIds: ["proposal-architect"], retained: ["a"], discarded: [], combined: ["a"], rationale: "why" },
+        { kind: "minimal-risk", description: "small", parentProposalIds: ["proposal-performance"], retained: [], discarded: ["b"], combined: [], rationale: "why" },
+      ],
+    }),
+  });
+  const critiques = originals.map((p) => ({
+    proposalId: p.id,
+    criticRole: "adversarial" as const,
+    weaknesses: ["w"],
+    missingConsiderations: [],
+    citations: ["src/b.ts"],
+    verdict: "challenge" as const,
+  }));
+  const out = await evo.synthesize(originals, critiques, "ctx");
+  assert.equal(out.variants.length, 2);
+  assert.equal(out.originals, originals);
+});
+
+test("brokered synthesize rejects invalid variant kind", async () => {
+  const evo = createBrokeredEvolution({
+    broker: null as never,
+    provider: { id: "fake" } as never,
+    cwd: ".",
+    runAgent: async () => JSON.stringify({
+      variants: [{ kind: "bogus", description: "d", parentProposalIds: [], retained: [], discarded: [], combined: [], rationale: "r" }],
+    }),
+  });
+  await assert.rejects(() => evo.synthesize([], [], "ctx"), /invalid variant kind/);
+});
+
+test("brokered critique rejects invalid verdict", async () => {
+  const evo = createBrokeredEvolution({
+    broker: null as never,
+    provider: { id: "fake" } as never,
+    cwd: ".",
+    runAgent: async () => JSON.stringify({ weaknesses: [], missingConsiderations: [], citations: ["src/b.ts"], verdict: "meh" }),
+  });
+  await assert.rejects(
+    () => evo.critique("performance", { id: "p", role: "architect", summary: "s", changes: [{ path: "x", description: "d" }], risks: [], evidenceRefs: [] }, "ctx"),
+    /verdict/,
+  );
+});
+
+test("brokered propose rejects missing changes array", async () => {
+  const evo = createBrokeredEvolution({
+    broker: null as never,
+    provider: { id: "fake" } as never,
+    cwd: ".",
+    runAgent: async () => JSON.stringify({ summary: "s" }),
+  });
+  await assert.rejects(() => evo.propose("architect", "ctx"), /changes/);
+});

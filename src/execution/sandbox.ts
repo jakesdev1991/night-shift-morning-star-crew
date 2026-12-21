@@ -1,14 +1,26 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 
+const BWRAP_CANDIDATES = ["/usr/bin/bwrap", "/bin/bwrap", "/usr/local/bin/bwrap"];
+
+/** Resolve bwrap to a fixed absolute path (never PATH lookup). */
+export function bwrapPath(): string | null {
+  for (const candidate of BWRAP_CANDIDATES) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
 export interface SandboxedCommand {
   file: string;
   args: string[];
 }
 
 export function bwrapAvailable(): boolean {
+  const bwrap = bwrapPath();
+  if (!bwrap) return false;
   try {
-    execFileSync("bwrap", ["--version"], { stdio: "pipe" });
+    execFileSync(bwrap, ["--version"], { stdio: "pipe" });
     return true;
   } catch {
     return false;
@@ -42,7 +54,9 @@ export function sandboxCommand(
     file,
     ...args,
   ];
-  return { file: "bwrap", args: bwrapArgs };
+  const bwrap = bwrapPath();
+  if (!bwrap) throw new Error("bubblewrap not found in known absolute locations");
+  return { file: bwrap, args: bwrapArgs };
 }
 
 /**
