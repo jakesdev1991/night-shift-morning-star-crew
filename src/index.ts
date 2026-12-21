@@ -85,3 +85,4 @@ export { buildContext } from "./intelligence/context-builder.ts";
 export type { BuiltContext, ContextRequest, ContextSlice } from "./intelligence/context-builder.ts";
 export { buildCodeIntelligence } from "./intelligence/index-manager.ts";
 export type { CodeIntelligence } from "./intelligence/index-manager.ts";
+export { TIRION_PER_CALL_METERING } from "./execution/tirion.ts";
