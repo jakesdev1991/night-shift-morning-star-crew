@@ -45,8 +45,30 @@ export async function runEvolutionMission(options: {
    * measurement and gates, never the model, pick the winner.
    */
   native?: Pick<EvolutionRoundsDeps, "propose" | "critique" | "synthesize"> & { evaluate?: EvolutionRoundsDeps["evaluate"] };
+  /** Finalization barrier: called before the mission returns or throws.
+   * Use to drain broker reservations so accounting is complete. */
+  settle?: () => Promise<{ drained: boolean; openReservations: number }>;
 }): Promise<MissionRun> {
+  let settleDone = false;
+  const settle = async () => {
+    if (settleDone || !options.settle) return;
+    settleDone = true;
+    try {
+      const result = await options.settle();
+      await options.runLog?.append("mission.settled", result);
+    } catch (error) {
+      await options.runLog?.append("mission.settle_failed", { error: error instanceof Error ? error.message : String(error) });
+    }
+  };
   await options.runLog?.append("mission.start", { kind: options.mission.kind, baseCommit: options.mission.baseCommit });
+  try {
+    return await runMission();
+  } catch (error) {
+    await settle();
+    throw error;
+  }
+
+  async function runMission(): Promise<MissionRun> {
   const context = await options.memory.recall(`${options.mission.kind}: ${options.mission.goal}`, options.contextLimit ?? 5, options.signal);
 
   if (options.intelligence && options.repoRoot) {
@@ -71,6 +93,7 @@ export async function runEvolutionMission(options: {
   }
 
   if (options.native) {
+    try {
     const contextText = context.map((entry) => entry.record.text).join("\n\n").slice(0, 30_000);
     await options.runLog?.append("mission.evolution.start", { roles: 5 });
     const evolution = await runOmegaEvolution({
@@ -89,7 +112,12 @@ export async function runEvolutionMission(options: {
     if (decision && !tournament.candidates.some((entry) => entry.decision === "eligible" && entry.candidate.id === decision.candidateId)) {
       throw new Error("decider selected an ineligible candidate");
     }
+    await settle();
     return { context, tournament, decision, evolution };
+    } catch (error) {
+      await settle();
+      throw error;
+    }
   }
 
   const candidates = await options.plan(options.mission, context);
@@ -101,5 +129,7 @@ export async function runEvolutionMission(options: {
   if (decision && !tournament.candidates.some((entry) => entry.decision === "eligible" && entry.candidate.id === decision.candidateId)) {
     throw new Error("decider selected an ineligible candidate");
   }
+  await settle();
   return { context, tournament, decision };
+}
 }
