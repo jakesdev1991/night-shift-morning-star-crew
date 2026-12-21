@@ -28,15 +28,35 @@ const asStringArray = (v: unknown, field: string): string[] => {
   return v as string[];
 };
 
+const FATAL_BROKER_RE = /hard stop|budget|reservation|kill switch|preflight/i;
+
+function fatal(error: unknown): Error {
+  const message = error instanceof Error ? error.message : String(error);
+  const wrapped = new Error(message) as Error & { fatal?: boolean };
+  if (FATAL_BROKER_RE.test(message)) wrapped.fatal = true;
+  return wrapped;
+}
+
 function parseProposal(raw: unknown): Omit<OmegaProposal, "id" | "role"> {
   const o = raw as Record<string, unknown>;
+  // A role may explicitly decline: concrete, honest "no change justified".
+  if (o?.decline === true) {
+    return {
+      summary: typeof o.reason === "string" && o.reason.trim() ? o.reason : "no change justified",
+      changes: [],
+      risks: [],
+      evidenceRefs: [],
+      declined: true,
+      declineReason: typeof o.reason === "string" ? o.reason : "no change justified",
+    };
+  }
   const changes = Array.isArray(o?.changes) ? o.changes : null;
   if (!changes) throw new Error("proposal.changes must be an array");
   const parsedChanges = changes.map((c, i) => {
     const cc = c as Record<string, unknown>;
     return { path: asString(cc?.path, `changes[${i}].path`), description: asString(cc?.description, `changes[${i}].description`) };
   });
-  if (parsedChanges.length === 0) throw new Error("proposal.changes must not be empty");
+  if (parsedChanges.length === 0) throw new Error("proposal.changes must not be empty (or decline explicitly with {\"decline\": true, \"reason\": string})");
   return {
     summary: asString(o.summary, "summary"),
     changes: parsedChanges,
@@ -98,23 +118,41 @@ export function createBrokeredEvolution(options: {
 }): BrokeredEvolution {
   const { broker, provider, cwd } = options;
   const ids = Object.fromEntries(OMEGA_ROLES.map((r) => [r, `omega-${r}`])) as Record<OmegaRole, string>;
+  // Per-stage output budgets: proposals and critiques are small structured
+  // artifacts; synthesis needs more room. Unbounded outputs waste quota.
+  const proposalProvider = brokeredProvider(provider, broker, "evolution-propose", { maxOutputTokens: 1500 });
+  const critiqueProvider = brokeredProvider(provider, broker, "evolution-critique", { maxOutputTokens: 700 });
+  const synthProvider = brokeredProvider(provider, broker, "evolution-synthesize", { maxOutputTokens: 2048 });
 
   const runAgent = options.runAgent ?? (() => {
-    const agents = OMEGA_ROLES.map((role) =>
+    const mk = (stage: "proposal" | "critique" | "synthesis", id: string, instructions: string) =>
       agent({
-        id: ids[role],
-        name: ids[role],
-        instructions: `${OMEGA_ROLE_BRIEFS[role]} Respond with ONLY a JSON object, no prose.`,
-        model: provider.id,
+        id: `${stage}-${id}`,
+        name: `${stage}-${id}`,
+        instructions,
+        model: { proposal: proposalProvider, critique: critiqueProvider, synthesis: synthProvider }[stage].id,
         tools: [],
         handoffs: [],
-        description: OMEGA_ROLE_BRIEFS[role].slice(0, 200),
-      }),
+        description: instructions.slice(0, 200),
+      });
+    const proposalAgents = OMEGA_ROLES.map((role) =>
+      mk("proposal", ids[role], `${OMEGA_ROLE_BRIEFS[role]} Respond with ONLY a JSON object, no prose.`),
     );
-    const brokered = brokeredProvider(provider, broker, "evolution");
-    const app = createOmega({ agents, providers: [brokered], defaultAgent: ids.architect });
+    const critiqueAgents = OMEGA_ROLES.map((role) =>
+      mk("critique", ids[role], `${PEER_REVIEW_BRIEF} Respond with ONLY a JSON object, no prose.`),
+    );
+    const synthAgents = [mk("synthesis", "synth", `${SYNTHESIS_BRIEF} Respond with ONLY a JSON object, no prose.`)];
+    const apps = {
+      proposal: createOmega({ agents: proposalAgents, providers: [proposalProvider], defaultAgent: `proposal-${ids.architect}` }),
+      critique: createOmega({ agents: critiqueAgents, providers: [critiqueProvider], defaultAgent: `critique-${ids.architect}` }),
+      synthesis: createOmega({ agents: synthAgents, providers: [synthProvider], defaultAgent: "synthesis-synth" }),
+    };
     return async (role: string, input: string): Promise<string> => {
-      const output = await app.run(role, input, { maxHandoffs: 0 });
+      const [stage, rest] = role.split(":", 2);
+      const agentId = stage === "synthesis" ? "synthesis-synth" : `${stage}-${rest}`;
+      const app = apps[stage as keyof typeof apps];
+      if (!app) throw new Error(`unknown evolution stage: ${stage}`);
+      const output = await app.run(agentId, input, { maxHandoffs: 0 });
       const content = output.content;
       return typeof content === "string"
         ? content
@@ -122,19 +160,37 @@ export function createBrokeredEvolution(options: {
     };
   })();
 
-  const call = async (role: OmegaRole, prompt: string): Promise<unknown> => {
-    const text = await runAgent(ids[role], prompt);
-    return EXTRACTORS.object(text);
+  const call = async (stage: "proposal" | "critique" | "synthesis", prompt: string, roleKey?: OmegaRole): Promise<unknown> => {
+    const key = stage === "synthesis" ? "synthesis" : `${stage}:${ids[roleKey ?? "architect"]}`;
+    let text: string;
+    try {
+      text = await runAgent(key, prompt);
+    } catch (error) {
+      throw fatal(error);
+    }
+    try {
+      return EXTRACTORS.object(text);
+    } catch (error) {
+      throw fatal(error);
+    }
   };
 
   return {
-    propose: async (role, context) =>
-      parseProposal(await call(role, `MISSION CONTEXT:\n${context}\n\nPropose your solution as JSON: {"summary":string,"changes":[{"path":string,"description":string}],"risks":string[],"evidenceRefs":string[]}`)),
+    propose: async (role, context) => {
+      const prompt = `MISSION CONTEXT:\n${context}\n\nPropose your solution as JSON. If you can name a concrete change, return {"summary":string,"changes":[{"path":string,"description":string}],"risks":string[],"evidenceRefs":string[]} with a NON-EMPTY changes array. If genuinely nothing is worth changing, return {"decline":true,"reason":string} — do not invent changes.`;
+      try {
+        return parseProposal(await call("proposal", prompt, role));
+      } catch (error) {
+        if ((error as { fatal?: boolean }).fatal) throw error;
+        const repair = `Your previous response was invalid: ${(error as Error).message}\n\nReply with ONLY the corrected JSON object for the same task. Either a complete proposal with a non-empty changes array, or {"decline":true,"reason":string}. No prose.`;
+        return parseProposal(await call("proposal", repair, role));
+      }
+    },
     critique: async (critic, proposal, context) =>
-      parseCritique(await call(critic, `${PEER_REVIEW_BRIEF}\n\nCONTEXT:\n${context}\n\nPROPOSAL (${proposal.role}):\n${JSON.stringify(proposal)}\n\nRespond as JSON: {"weaknesses":string[],"missingConsiderations":string[],"citations":string[],"verdict":"support"|"challenge"|"reject"}`)),
+      parseCritique(await call("critique", `${PEER_REVIEW_BRIEF}\n\nCONTEXT:\n${context}\n\nPROPOSAL (${proposal.role}):\n${JSON.stringify(proposal)}\n\nRespond as JSON: {"weaknesses":string[],"missingConsiderations":string[],"citations":string[],"verdict":"support"|"challenge"|"reject"}`, critic)),
     synthesize: async (proposals, critiques, context) =>
       parseSynthesis(
-        await call("architect", `${SYNTHESIS_BRIEF}\n\nCONTEXT:\n${context}\n\nPROPOSALS:\n${JSON.stringify(proposals)}\n\nCRITIQUES:\n${JSON.stringify(critiques)}\n\nRespond as JSON: {"variants":[{"kind":"standalone"|"synthesized"|"minimal-risk"|"high-impact","description":string,"parentProposalIds":string[],"retained":string[],"discarded":string[],"combined":string[],"rationale":string}]}`),
+        await call("synthesis", `${SYNTHESIS_BRIEF}\n\nCONTEXT:\n${context}\n\nPROPOSALS:\n${JSON.stringify(proposals)}\n\nCRITIQUES:\n${JSON.stringify(critiques)}\n\nRespond as JSON: {"variants":[{"kind":"standalone"|"synthesized"|"minimal-risk"|"high-impact","description":string,"parentProposalIds":string[],"retained":string[],"discarded":string[],"combined":string[],"rationale":string}]}`),
         proposals,
       ),
   };

@@ -26,6 +26,8 @@ export interface MorningReportInput {
     budget?: EvidenceRef[];
   };
   gateVerdicts?: GateVerdict[];
+  /** Free-form notes rendered as a Notes section (e.g. chain verification). */
+  notes?: string[];
 }
 
 function evidenceItem(ref: EvidenceRef): string {
@@ -61,6 +63,7 @@ export function morningReport(input: MorningReportInput): string {
     "## Failed / needs attention",
     ...(input.failed.length ? input.failed.map((f) => `- ${f}`) : ["- (nothing)"]),
     "",
+    ...(input.notes?.length ? ["## Notes", ...input.notes.map((n) => `- ${n}`), ""] : []),
     "## Evidence",
     "",
     "### Completed",
@@ -125,6 +128,7 @@ export async function renderMorningReportVerified(input: MorningReportInput, opt
     "## Failed / needs attention",
     ...(input.failed.length ? input.failed.map((f) => `- ${f}`) : ["- (nothing)"]),
     "",
+    ...(input.notes?.length ? ["## Notes", ...input.notes.map((n) => `- ${n}`), ""] : []),
     "## Evidence",
     "",
     "### Completed",

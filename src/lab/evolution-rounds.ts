@@ -18,6 +18,9 @@ export interface OmegaProposal {
   risks: string[];
   /** File/symbol/test references backing the technical claims. */
   evidenceRefs: string[];
+  /** True when the role explicitly declined to propose (nothing worth changing). */
+  declined?: boolean;
+  declineReason?: string;
 }
 
 export interface PeerCritique {
@@ -60,13 +63,19 @@ export interface EvolutionRoundsDeps {
 }
 
 export interface EvolutionRoundsResult {
+  /** All role outcomes, including declines. */
   proposals: OmegaProposal[];
+  /** Non-declined proposals used for critiques, synthesis and tournament. */
+  activeProposals: OmegaProposal[];
   critiques: PeerCritique[];
   synthesis: SynthesisOutput;
   tournament: LabResult;
 }
 
 const CITATION_RE = /[\w./-]+\.(ts|tsx|js|md|json|yml|yaml)|test[s]?\//i;
+
+/** Broker hard-stops and kill-switch rejections must not be retried. */
+const FATAL_ERROR_RE = /hard stop|budget|reservation|kill switch|preflight/i;
 
 function validateCritique(c: PeerCritique): string[] {
   const problems: string[] = [];
@@ -107,7 +116,13 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
         return proposal;
       } catch (error) {
         lastError = error;
-        await emit("evolution.proposal_retry", { role, attempt, error: error instanceof Error ? error.message : String(error) });
+        const message = error instanceof Error ? error.message : String(error);
+        const fatal = FATAL_ERROR_RE.test(message) || (typeof error === "object" && error !== null && (error as { fatal?: boolean }).fatal === true);
+        if (fatal) {
+          await emit("evolution.proposal_fatal", { role, error: message });
+          throw error instanceof Error ? error : new Error(message);
+        }
+        await emit("evolution.proposal_retry", { role, attempt, error: message });
       }
     }
     throw lastError instanceof Error ? lastError : new Error(String(lastError));
@@ -126,15 +141,19 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
       await emit("evolution.proposal_failed", { role, error: message });
     }
   }
-  if (proposals.length < 2) {
-    throw new Error(`insufficient proposals to continue: ${proposals.length}/5 roles succeeded (${roleFailures.join("; ") || "no roles ran"})`);
+  const active = proposals.filter((p) => !p.declined);
+  for (const p of proposals.filter((p) => p.declined)) {
+    await emit("evolution.proposal_declined", { id: p.id, role: p.role, reason: p.declineReason ?? "no reason given" });
+  }
+  if (active.length < 2) {
+    throw new Error(`insufficient proposals to continue: ${active.length}/5 roles produced a change proposal (${roleFailures.join("; ") || "all roles declined or failed"})`);
   }
 
   // Round 2 — each proposal is critiqued by every other role; citations required.
   const critiques: PeerCritique[] = [];
   // Critiques tolerate individual failure: a lost critic degrades review
   // coverage, not the whole mission. Failures are logged, never silent.
-  for (const proposal of proposals) {
+  for (const proposal of active) {
     for (const critic of OMEGA_ROLES) {
       if (critic === proposal.role) continue;
       try {
@@ -152,13 +171,13 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
   }
 
   // Round 3 — synthesis; originals preserved verbatim by construction.
-  const synthesis = await deps.synthesize(proposals, critiques, context);
+  const synthesis = await deps.synthesize(active, critiques, context);
   // Provenance: originals must round-trip unchanged, and every parent
   // reference must point at a real proposal.
-  if (JSON.stringify(synthesis.originals) !== JSON.stringify(proposals)) {
+  if (JSON.stringify(synthesis.originals) !== JSON.stringify(active)) {
     throw new Error("synthesis must preserve the original proposals verbatim");
   }
-  const proposalIds = new Set(proposals.map((p) => p.id));
+  const proposalIds = new Set(active.map((p) => p.id));
   for (const variant of synthesis.variants) {
     if (!variant.rationale.trim()) throw new Error(`synthesis variant ${variant.kind} missing rationale`);
     if (variant.parentProposalIds.length === 0) throw new Error(`synthesis variant ${variant.kind} has no parent proposals`);
@@ -184,7 +203,7 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
   });
 
   await emit("evolution.tournament", { status: tournament.status, winner: tournament.winnerId, decisions: tournament.candidates.map((c) => `${c.candidate.id}:${c.decision}`) });
-  return { proposals, critiques, synthesis, tournament };
+  return { proposals, activeProposals: active, critiques, synthesis, tournament };
   } catch (error) {
     await emit("evolution.failed", { error: error instanceof Error ? error.message : String(error) });
     throw error;
