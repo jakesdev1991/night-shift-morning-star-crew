@@ -178,17 +178,28 @@ test("parallel critique: fatal broker error stops queued jobs, aborts in-flight,
   let fatalSignalObserved = false;
   const first = makeDeps({ checkpointDir, critiqueConcurrency: 2, critiqueTimeoutMs: 5000 });
   const baseCritique = first.deps.critique;
+  let signalHangingStarted: (() => void) | null = null;
+  const hangingStarted = new Promise<void>((resolve) => { signalHangingStarted = resolve; });
   first.deps.critique = async (critic, proposal, context, options) => {
     firstCalls += 1;
-    // Job 1 completes fast (persisted); job 2 hits a broker hard stop after a delay.
+    // Deterministic ordering: job 1 (performance) completes and is persisted,
+    // then worker 1 starts a hanging job. The fatal job (worker 2) waits until
+    // that hanging job is in flight before raising the broker hard stop, so
+    // the abort assertion does not depend on timers under CI load.
     if (critic === "reliability" && proposal.role === "architect") {
-      await sleep(30);
+      await hangingStarted;
+      await sleep(10);
       throw new Error("broker hard stop: budget exhausted");
     }
     if (critic === "simplicity" || critic === "adversarial") {
       return new Promise((_resolve, reject) => {
-        options?.signal?.addEventListener("abort", () => { fatalSignalObserved = true; reject(new Error("aborted by fatal")); }, { once: true });
-        setTimeout(() => { reject(new Error("should have been aborted")); }, 4000);
+        signalHangingStarted?.();
+        const safety = setTimeout(() => { reject(new Error("should have been aborted")); }, 4000);
+        options?.signal?.addEventListener("abort", () => {
+          clearTimeout(safety);
+          fatalSignalObserved = true;
+          reject(new Error("aborted by fatal"));
+        }, { once: true });
       });
     }
     return baseCritique(critic, proposal, context, options);
