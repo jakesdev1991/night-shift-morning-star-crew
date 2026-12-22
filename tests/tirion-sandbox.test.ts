@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildTirionSandboxArgs, createSandboxedTirionExecutor } from "../src/execution/tirion-sandbox.ts";
+import { buildTirionSandboxArgs, buildTirionSandboxPrefix, createSandboxedTirionExecutor } from "../src/execution/tirion-sandbox.ts";
 import { bwrapAvailable, resolveSandbox, sandboxCommand } from "../src/execution/sandbox.ts";
 import { SafetyBroker } from "../src/safety/broker.ts";
 
@@ -30,14 +30,21 @@ test("sandbox args keep network by default", async () => {
   assert.ok(!args.includes("--unshare-net"));
 });
 
-test("sandboxed executor charges the reservation when the inner command fails", { skip: !bwrapAvailable() }, async () => {
+test("sandbox prefix equals the plain args up to the command separator", async () => {
   const dir = await mkdtemp(join(tmpdir(), "tirion-sbx-"));
+  const prefix = buildTirionSandboxPrefix(dir, { home: "/home/testuser" });
+  const args = buildTirionSandboxArgs(dir, "prompt", { home: "/home/testuser" });
+  assert.deepEqual(args.slice(0, prefix.length), prefix);
+  assert.deepEqual(args.slice(prefix.length), ["--", "tirion", "--prompt", "prompt"]);
+});
+
+test("sandboxed executor requires a broker and loopback networking for metered Tirion", { skip: !bwrapAvailable() }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "tirion-sbx-"));
+  const noBroker = createSandboxedTirionExecutor({});
+  await assert.rejects(() => noBroker(dir, candidate), /requires a SafetyBroker/);
   const broker = new SafetyBroker({ maxTokens: 10_000, maxUsd: 1, maxRpm: 10 });
-  const execute = createSandboxedTirionExecutor({ broker, estimate: { tokens: 100, usd: 0.01 } });
-  // tirion CLI is not installed in this environment: the sandboxed command
-  // must fail, and the failure must charge the reservation (uncertain outcome).
-  await assert.rejects(() => execute(dir, candidate));
-  assert.equal(broker.budget.snapshot().committedTokens, 100);
+  const noNetwork = createSandboxedTirionExecutor({ broker, allowNetwork: false });
+  await assert.rejects(() => noNetwork(dir, candidate), /loopback access/);
 });
 
 test("resolveSandbox requires explicit opt-out for unsandboxed execution", () => {

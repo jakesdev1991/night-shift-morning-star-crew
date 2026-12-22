@@ -1,24 +1,21 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
 import { bwrapPath } from "./sandbox.ts";
-import { scrubEnv, type TirionEstimate } from "./tirion.ts";
+import { runMeteredTirion, type TirionResult } from "./tirion.ts";
 import type { SafetyBroker } from "../safety/broker.ts";
 import type { LabCandidate } from "../lab/tournament.ts";
 
-const execFileAsync = promisify(execFile);
-
 /**
- * Build the argv that confines the Tirion CLI with bubblewrap:
- * read-only root, writable candidate worktree, scratch HOME (hides
- * ~/.ssh, ~/.config, ~/.git-credentials, etc.), tmpfs /tmp, scrubbed
- * environment. Network stays available by default because Tirion must
- * reach its provider; set allowNetwork: false to cut it entirely.
+ * bubblewrap flags that confine the Tirion CLI: read-only root, writable
+ * candidate worktree, scratch HOME (hides ~/.ssh, ~/.config, ~/.git-credentials,
+ * etc.), tmpfs /tmp. Network stays available by default because Tirion must
+ * reach the loopback SafetyBroker proxy; set allowNetwork: false to cut it
+ * entirely (the metered executor refuses that mode — it needs loopback).
  *
- * NOTE: the root filesystem is still readable, and Tirion is a real
- * provider-calling process. This narrows the blast radius; it does not
- * make Tirion trusted.
+ * NOTE: the root filesystem is still readable. This narrows the blast radius;
+ * it does not make Tirion trusted.
  */
-export function buildTirionSandboxArgs(worktree: string, prompt: string, options: { allowNetwork?: boolean; home?: string } = {}): string[] {
+export function buildTirionSandboxPrefix(worktree: string, options: { allowNetwork?: boolean; home?: string } = {}): string[] {
   const bwrap = bwrapPath();
   if (!bwrap) throw new Error("bubblewrap not found in known absolute locations");
   const home = options.home ?? process.env.HOME ?? "/tmp";
@@ -33,39 +30,64 @@ export function buildTirionSandboxArgs(worktree: string, prompt: string, options
     "--chdir", worktree,
   ];
   if (options.allowNetwork === false) args.push("--unshare-net");
-  args.push("--", "tirion", "--prompt", prompt);
   return args;
 }
 
+/** Full argv for a plain sandboxed `tirion --prompt` launch (inspection helper). */
+export function buildTirionSandboxArgs(worktree: string, prompt: string, options: { allowNetwork?: boolean; home?: string } = {}): string[] {
+  return [...buildTirionSandboxPrefix(worktree, options), "--", "tirion", "--prompt", prompt];
+}
+
 /**
- * Executor for the Tirion candidate arena that runs Tirion itself inside
- * the sandbox. Use this (not an arbitrary closure) for unattended runs.
- * Reservation-only accounting, same as runTirion: NOT per-call metering.
+ * Executor for the Tirion candidate arena that runs Tirion inside bubblewrap
+ * AND routes its provider requests through the loopback brokered proxy, so
+ * every candidate model request is budget-gated and metered per call. The
+ * generated TIRION_HOME lives inside the worktree (the sandbox masks /tmp and
+ * $HOME) and is removed after the run.
+ *
+ * Unattended execution still requires the live-provider demonstration:
+ * TIRION_PER_CALL_METERING stays false until that exists.
  */
 export function createSandboxedTirionExecutor(options: {
   broker?: SafetyBroker;
-  estimate?: TirionEstimate;
   timeoutMs?: number;
   allowNetwork?: boolean;
   agentId?: string;
-}): (worktree: string, candidate: LabCandidate) => Promise<{ summary: string }> {
+  maxOutputTokens?: number;
+  upstreamBaseUrl?: string;
+  upstreamApiKeyEnv?: string;
+  onRequest?: Parameters<typeof runMeteredTirion>[0]["onRequest"];
+}): (worktree: string, candidate: LabCandidate) => Promise<{ summary: string; metering: TirionResult["metering"]; requests: number }> {
   const bwrap = bwrapPath();
   if (!bwrap) throw new Error("bubblewrap is required for sandboxed Tirion execution");
   const timeout = options.timeoutMs ?? 30 * 60 * 1000;
   return async (worktree, candidate) => {
-    const prompt = `Implement candidate ${candidate.id}: ${candidate.description}. Change only what is required. Do not push, merge, or deploy.`.slice(0, 8000);
-    const args = buildTirionSandboxArgs(worktree, prompt, { allowNetwork: options.allowNetwork });
-    const env = scrubEnv(process.env);
-    const spawn = () => execFileAsync(bwrap, args, { cwd: worktree, env, timeout, maxBuffer: 16 * 1024 * 1024 });
     if (!options.broker) {
-      const { stdout } = await spawn();
-      return { summary: stdout.slice(0, 2000) };
+      throw new Error("sandboxed Tirion requires a SafetyBroker: provider requests are metered through the loopback proxy");
     }
-    const estimate = options.estimate ?? { tokens: 2_000, usd: 0.05 };
-    const out = await options.broker.run(estimate, async () => {
-      const { stdout } = await spawn();
-      return { result: { stdout }, actualTokens: estimate.tokens, actualUsd: estimate.usd };
-    }, options.agentId ?? "tirion-arena");
-    return { summary: out.stdout.slice(0, 2000) };
+    if (options.allowNetwork === false) {
+      throw new Error("metered Tirion needs loopback access to the broker proxy; allowNetwork:false is not supported");
+    }
+    const prompt = `Implement candidate ${candidate.id}: ${candidate.description}. Change only what is required. Do not push, merge, or deploy.`.slice(0, 8000);
+    const homeDir = join(worktree, ".night-shift-tirion-home");
+    try {
+      const result = await runMeteredTirion({
+        broker: options.broker,
+        cwd: worktree,
+        prompt,
+        agentId: options.agentId ?? "tirion-arena",
+        scope: { candidate: candidate.id },
+        homeDir,
+        timeoutMs: timeout,
+        maxOutputTokens: options.maxOutputTokens,
+        upstreamBaseUrl: options.upstreamBaseUrl,
+        upstreamApiKeyEnv: options.upstreamApiKeyEnv,
+        onRequest: options.onRequest,
+        wrap: (bin, args) => ({ file: bwrap, args: [...buildTirionSandboxPrefix(worktree), "--", bin, ...args] }),
+      });
+      return { summary: result.stdout.slice(0, 2000), metering: result.metering, requests: result.requests.length };
+    } finally {
+      await rm(homeDir, { recursive: true, force: true });
+    }
   };
 }

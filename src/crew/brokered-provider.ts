@@ -92,24 +92,42 @@ export interface BrokeredProviderOptions {
 const PER_MESSAGE_OVERHEAD_TOKENS = 8;
 const REQUEST_OVERHEAD_TOKENS = 8;
 
-function messageBytes(request: ModelRequest): number {
+/** Loose shape shared by Omega messages and OpenAI chat-completion messages. */
+export interface EstimateMessageLike {
+  role?: unknown;
+  name?: unknown;
+  content?: unknown;
+  toolCalls?: unknown;
+  tool_calls?: unknown;
+}
+
+function contentBytes(content: unknown): number {
+  if (typeof content === "string") return Buffer.byteLength(content, "utf8");
+  if (!Array.isArray(content)) return 0;
   let bytes = 0;
-  for (const message of request.messages) {
-    bytes += Buffer.byteLength(message.role, "utf8");
+  for (const part of content) {
+    const p = part as { type?: unknown; text?: unknown };
+    bytes += p.type === "text" && typeof p.text === "string"
+      ? Buffer.byteLength(p.text, "utf8")
+      : Buffer.byteLength(JSON.stringify(part), "utf8");
+  }
+  return bytes;
+}
+
+function messageBytes(messages: readonly EstimateMessageLike[]): number {
+  let bytes = 0;
+  for (const message of messages) {
+    if (typeof message.role === "string") bytes += Buffer.byteLength(message.role, "utf8");
     if (typeof message.name === "string") bytes += Buffer.byteLength(message.name, "utf8");
-    if (typeof message.content === "string") {
-      bytes += Buffer.byteLength(message.content, "utf8");
-    } else {
-      for (const part of message.content) {
-        bytes += part.type === "text"
-          ? Buffer.byteLength(part.text, "utf8")
-          : Buffer.byteLength(JSON.stringify(part), "utf8");
-      }
-    }
-    if (message.toolCalls) {
-      for (const call of message.toolCalls) {
-        bytes += Buffer.byteLength(JSON.stringify(call.arguments ?? {}), "utf8");
-        bytes += Buffer.byteLength(call.name ?? "", "utf8");
+    bytes += contentBytes(message.content);
+    for (const calls of [message.toolCalls, message.tool_calls]) {
+      if (!Array.isArray(calls)) continue;
+      for (const call of calls) {
+        const c = call as { name?: unknown; arguments?: unknown; function?: { name?: unknown; arguments?: unknown } };
+        const name = c.function?.name ?? c.name;
+        const args = c.function?.arguments ?? c.arguments;
+        if (typeof name === "string") bytes += Buffer.byteLength(name, "utf8");
+        bytes += Buffer.byteLength(typeof args === "string" ? args : JSON.stringify(args ?? {}), "utf8");
       }
     }
   }
@@ -117,20 +135,28 @@ function messageBytes(request: ModelRequest): number {
 }
 
 /**
- * Conservative input-token reservation. Every supported provider tokenizes
- * at the byte level (BPE with byte fallback), where each token covers at
- * least one UTF-8 byte. The UTF-8 byte length of every message, tool schema
- * and tool-call argument, plus per-message framing overhead, is therefore an
- * upper bound rather than the previous 4-chars-per-token point estimate.
+ * Conservative input-token reservation for one request. Every supported
+ * provider tokenizes at the byte level (BPE with byte fallback), where each
+ * token covers at least one UTF-8 byte. The UTF-8 byte length of every
+ * message, tool schema and tool-call argument, plus per-message framing
+ * overhead, is therefore an upper bound rather than a 4-chars-per-token
+ * point estimate.
  *
  * It deliberately over-reserves ASCII prose; the broker still commits the
  * provider's actual reported usage, so the reservation only bounds the
  * spend admitted at dispatch time.
  */
+export function estimateInputTokens(
+  messages: readonly EstimateMessageLike[],
+  tools: readonly unknown[] = [],
+): number {
+  const toolBytes = tools.reduce<number>((sum, t) => sum + Buffer.byteLength(JSON.stringify(t), "utf8"), 0);
+  const framing = messages.length * PER_MESSAGE_OVERHEAD_TOKENS + REQUEST_OVERHEAD_TOKENS;
+  return Math.max(1, messageBytes(messages) + toolBytes + framing);
+}
+
 export function estimateRequestTokens(request: ModelRequest): number {
-  const toolBytes = request.tools.reduce((sum, t) => sum + Buffer.byteLength(JSON.stringify(t), "utf8"), 0);
-  const framing = request.messages.length * PER_MESSAGE_OVERHEAD_TOKENS + REQUEST_OVERHEAD_TOKENS;
-  return Math.max(1, messageBytes(request) + toolBytes + framing);
+  return estimateInputTokens(request.messages, request.tools);
 }
 
 function validTokenCount(value: unknown): value is number {
@@ -193,6 +219,33 @@ function responseUsd(
     ));
   }
   return tokens * usdPerToken;
+}
+
+export interface AccountableUsage {
+  totalTokens?: unknown;
+  inputTokens?: unknown;
+  outputTokens?: unknown;
+  reasoningTokens?: unknown;
+  costUsd?: unknown;
+  providerReportedCost?: unknown;
+  providerReportedByok?: unknown;
+}
+
+/**
+ * Turn provider-reported usage (Omega or OpenAI naming, mapped by the caller)
+ * into the tokens and USD the broker commits. Missing, partial or zero usage
+ * can never settle below the reservation.
+ */
+export function accountUsage(
+  usage: AccountableUsage | undefined,
+  reservedTokens: number,
+  reservedUsd: number,
+  options: { pricing?: ModelPricing; usdPerToken?: number } = {},
+): { actualTokens: number; actualUsd: number } {
+  const response = { usage } as unknown as ModelResponse;
+  const actualTokens = responseTokens(response, reservedTokens);
+  const actualUsd = responseUsd(response, actualTokens, options.usdPerToken ?? 2.4e-6, options.pricing, reservedUsd);
+  return { actualTokens, actualUsd };
 }
 
 export function brokeredProvider(
