@@ -33,6 +33,8 @@ export interface ForgeOptions {
   store?: CodebaseStore;
   /** Embedder for new chunks; optional — the engine works lexically without it. */
   embed?: (texts: string[], signal?: AbortSignal) => Promise<number[][]>;
+  /** Embedding model identity for `embed` and stored vectors (required with embed). */
+  embedModel?: string;
   /** Query embedder enabling the vector retrieval list. */
   embedQuery?: (query: string, signal?: AbortSignal) => Promise<number[]>;
   /** Cross-encoder reranker over fused candidates. */
@@ -83,6 +85,7 @@ export class Forge {
   readonly store: CodebaseStore;
   readonly dbPath: string | null;
   private readonly embed?: ForgeOptions["embed"];
+  private readonly embedModel?: string;
   private readonly embedQuery?: ForgeOptions["embedQuery"];
   private readonly rerank?: ForgeOptions["rerank"];
 
@@ -91,6 +94,7 @@ export class Forge {
     this.dbPath = options.dbPath ?? null;
     this.store = options.store ?? CodebaseStore.open(options.dbPath ?? join(options.root, ".forge", "codebase.db"));
     this.embed = options.embed;
+    this.embedModel = options.embedModel;
     this.embedQuery = options.embedQuery;
     this.rerank = options.rerank;
   }
@@ -103,14 +107,18 @@ export class Forge {
     this.store.close();
   }
 
-  index(options: { commit?: string; force?: boolean; signal?: AbortSignal; embed?: ForgeOptions["embed"] } = {}): Promise<IndexResult> {
+  index(options: { commit?: string; force?: boolean; signal?: AbortSignal; embed?: ForgeOptions["embed"] | false } = {}): Promise<IndexResult> {
+    // `embed: false` explicitly requests a lexical-only index even when an
+    // embedder is configured on this Forge (opt-in embedding policy).
+    const embed = options.embed === false ? undefined : options.embed ?? this.embed;
     return indexRepository({
       root: this.root,
       store: this.store,
       commit: options.commit,
       force: options.force,
       signal: options.signal,
-      embed: options.embed ?? this.embed,
+      embed,
+      embedModel: embed && this.embedModel ? this.embedModel : undefined,
     });
   }
 
@@ -135,7 +143,7 @@ export class Forge {
     },
     retrieve: async (query: string, limit = 10): Promise<RetrievalResult> => {
       this.requireIndex();
-      return hybridRetrieve(this.store, { query, limit, embedQuery: this.embedQuery, rerank: this.rerank });
+      return hybridRetrieve(this.store, { query, limit, embedQuery: this.embedQuery, embedModel: this.embedModel, rerank: this.rerank });
     },
   };
 
@@ -223,7 +231,7 @@ export class Forge {
     },
 
     retrieveContext: async (task: string, maxChars = 16_000, signal?: AbortSignal): Promise<ContextPackage> =>
-      composeContext({ root: this.root, task, store: this.store, maxChars, embedQuery: this.embedQuery, rerank: this.rerank, signal }),
+      composeContext({ root: this.root, task, store: this.store, maxChars, embedQuery: this.embedQuery, embedModel: this.embedModel, rerank: this.rerank, signal }),
 
     auditClaims: async (claims: Array<{ claim: string; citations: string[] }>): Promise<ClaimAudit[]> =>
       auditClaims(this.root, claims),

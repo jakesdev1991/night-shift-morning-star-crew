@@ -104,3 +104,5 @@ export type { ForgeOptions, EditResult, DependencyReport } from "./forge/forge.t
 export { CodebaseStore, indexRepository } from "./forge/index.ts";
 export type { RepositoryAtlas, IndexResult, ContextPackage, EvidenceStatus, VerifiedSource, ClaimAudit, RetrievalResult, SymbolHit, TextHit } from "./forge/index.ts";
 export { hybridRetrieve, composeContext, readVerifiedSource, auditClaims } from "./forge/index.ts";
+export { createForgeRetrieval, describeForgeRetrieval } from "./forge/index.ts";
+export type { ForgeRetrieval, ForgeRetrievalOptions, ForgeRetrievalStatus } from "./forge/index.ts";

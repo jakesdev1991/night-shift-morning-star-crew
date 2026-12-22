@@ -14,3 +14,5 @@ export { readVerifiedSource, verifyIndexedSlice, auditClaims, parseCitation, saf
 export type { EvidenceStatus, EvidenceItem, VerifiedSource, ClaimAudit } from "./evidence.ts";
 export { composeContext, goalFiles, goalTokens } from "./context.ts";
 export type { ContextPackage, ContextSlice } from "./context.ts";
+export { createForgeRetrieval, describeForgeRetrieval } from "./retrieval-wiring.ts";
+export type { ForgeRetrieval, ForgeRetrievalOptions, ForgeRetrievalStatus, ForgeRetrievalCounters, RetrievalAvailability } from "./retrieval-wiring.ts";
