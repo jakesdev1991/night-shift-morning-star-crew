@@ -8,6 +8,7 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { runTournament, type CandidateEvaluation, type LabCandidate, type LabResult } from "./tournament.ts";
+import { TransactionalCheckpointStore } from "../persistence/transactional.ts";
 
 export type OmegaRole = "architect" | "performance" | "reliability" | "simplicity" | "adversarial";
 export const OMEGA_ROLES: readonly OmegaRole[] = ["architect", "performance", "reliability", "simplicity", "adversarial"];
@@ -64,8 +65,24 @@ export interface EvolutionRoundsDeps {
   synthesize: (proposals: OmegaProposal[], critiques: PeerCritique[], context: string) => Promise<SynthesisOutput>;
   evaluate: (candidate: LabCandidate) => Promise<CandidateEvaluation>;
   maxCandidates?: number;
+  /**
+   * Directory for durable per-stage checkpoints (transactional, self-hashed,
+   * versioned). When set, completed role outcomes, critiques and synthesis are
+   * persisted after each unit so a killed run resumes without redoing them.
+   */
+  checkpointDir?: string;
   /** Optional sink for per-stage events (wired to the run log by callers). */
   onEvent?: (type: string, data: Record<string, unknown>) => void | Promise<void>;
+}
+
+/** Durable progress for one evolution run. Never trusted without validation on resume. */
+export interface EvolutionCheckpointState {
+  version: 1;
+  mission: { kind: string; goal: string; baseCommit: string };
+  proposals: OmegaProposal[];
+  roleFailures: string[];
+  critiques: PeerCritique[];
+  synthesis?: SynthesisOutput;
 }
 
 export interface EvolutionRoundsResult {
@@ -169,8 +186,44 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
   if (!Number.isSafeInteger(minCritiquesPerProposal) || minCritiquesPerProposal < 1 || minCritiquesPerProposal > OMEGA_ROLES.length - 1) {
     throw new Error("minCritiquesPerProposal must be an integer in [1, 4]");
   }
+  const checkpoints = deps.checkpointDir ? new TransactionalCheckpointStore<EvolutionCheckpointState>(deps.checkpointDir) : null;
+  const state: EvolutionCheckpointState = {
+    version: 1,
+    mission: { kind: mission.kind, goal: mission.goal, baseCommit: mission.baseCommit },
+    proposals: [],
+    roleFailures: [],
+    critiques: [],
+  };
+  const persist = async (step: string) => {
+    if (checkpoints) await checkpoints.save(step, state);
+  };
 
   try {
+  if (checkpoints) {
+    // Transactional store: a corrupt latest checkpoint falls back to the
+    // highest-seq versioned file whose embedded hash still verifies.
+    const loaded = await checkpoints.load();
+    const prior = loaded ? loaded.checkpoint.state : null;
+    if (loaded && prior && prior.version === 1 &&
+        prior.mission?.kind === state.mission.kind &&
+        prior.mission?.goal === state.mission.goal &&
+        prior.mission?.baseCommit === state.mission.baseCommit &&
+        Array.isArray(prior.proposals) && Array.isArray(prior.critiques) && Array.isArray(prior.roleFailures)) {
+      state.proposals = [...prior.proposals];
+      state.roleFailures = [...prior.roleFailures];
+      state.critiques = [...prior.critiques];
+      state.synthesis = prior.synthesis;
+      await emit("evolution.resume", {
+        source: loaded.checkpoint.step,
+        proposals: state.proposals.map((p) => p.id),
+        roleFailures: state.roleFailures,
+        critiques: state.critiques.map((c) => `${c.proposalId}:${c.criticRole}`),
+        hasSynthesis: Boolean(state.synthesis),
+      });
+    } else if (loaded) {
+      await emit("evolution.checkpoint_ignored", { reason: "checkpoint does not belong to this mission", step: loaded.checkpoint.step });
+    }
+  }
   // Round 1 — independent proposals, one per role, SEQUENTIALLY. Five
   // parallel long-reasoning calls stall the provider (first-byte timeouts
   // on every role, proven live 2026-12-22) and the retries then decline;
@@ -212,56 +265,64 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
     }
     throw lastError instanceof Error ? lastError : new Error(String(lastError));
   };
-  const settled: Array<PromiseSettledResult<OmegaProposal>> = [];
   for (const role of OMEGA_ROLES) {
+    const id = `proposal-${role}`;
+    // A resumed run skips roles whose outcome is already durable.
+    if (state.proposals.some((p) => p.id === id) || state.roleFailures.some((f) => f.startsWith(`${role}: `))) continue;
+    let proposal: OmegaProposal;
     try {
-      settled.push({ status: "fulfilled", value: await proposeWithRetry(role) });
+      proposal = await proposeWithRetry(role);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const fatal = FATAL_ERROR_RE.test(message) || (typeof error === "object" && error !== null && (error as { fatal?: boolean }).fatal === true);
       if (fatal) throw error;
-      settled.push({ status: "rejected", reason: error });
-    }
-  }
-  const proposals: OmegaProposal[] = [];
-  const roleFailures: string[] = [];
-  for (const [index, outcome] of settled.entries()) {
-    const role = OMEGA_ROLES[index];
-    if (outcome.status === "fulfilled") {
-      proposals.push(outcome.value);
-      await emit("evolution.proposal", { id: outcome.value.id, role, changes: outcome.value.changes.map((c) => c.path) });
-    } else {
-      const message = outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason);
-      roleFailures.push(`${role}: ${message}`);
+      state.roleFailures.push(`${role}: ${message}`);
+      await persist(`proposal-failed-${role}`);
       await emit("evolution.proposal_failed", { role, error: message });
+      continue;
+    }
+    state.proposals.push(proposal);
+    await persist(`proposal-${role}`);
+    if (proposal.declined) {
+      await emit("evolution.proposal_declined", { id: proposal.id, role, reason: proposal.declineReason ?? "no reason given" });
+    } else {
+      await emit("evolution.proposal", { id: proposal.id, role, changes: proposal.changes.map((c) => c.path) });
     }
   }
+  const proposals = state.proposals;
+  const roleFailures = state.roleFailures;
   const active = proposals.filter((p) => !p.declined);
-  for (const p of proposals.filter((p) => p.declined)) {
-    await emit("evolution.proposal_declined", { id: p.id, role: p.role, reason: p.declineReason ?? "no reason given" });
-  }
   if (active.length < 2) {
     throw new Error(`insufficient proposals to continue: ${active.length}/5 roles produced a change proposal (${roleFailures.join("; ") || "all roles declined or failed"})`);
   }
 
   // Round 2 — each proposal is critiqued by every other role; citations required.
-  const critiques: PeerCritique[] = [];
+  const critiques = state.critiques;
   // Critiques tolerate individual failure: a lost critic degrades review
   // coverage, not the whole mission. Failures are logged, never silent.
   for (const proposal of active) {
     for (const critic of OMEGA_ROLES) {
       if (critic === proposal.role) continue;
+      // A resumed run skips critiques already durable in the checkpoint.
+      if (critiques.some((c) => c.proposalId === proposal.id && c.criticRole === critic)) continue;
       try {
         const raw = await deps.critique(critic, proposal, context);
         const critique: PeerCritique = { ...raw, proposalId: proposal.id, criticRole: critic };
         const { kept, dropped } = partitionCitations(critique.citations, repoRoot);
         critiques.push(critique);
+        await persist(`critique-${proposal.id}-${critic}`);
         await emit("evolution.critique", { proposalId: proposal.id, critic, verdict: raw.verdict, citations: kept });
         if (dropped.length) {
           await emit("evolution.citation_dropped", { proposalId: proposal.id, critic, dropped });
         }
       } catch (error) {
-        await emit("evolution.critique_failed", { proposalId: proposal.id, critic, error: error instanceof Error ? error.message : String(error) });
+        const message = error instanceof Error ? error.message : String(error);
+        // Broker hard stops, budget exhaustion and kill-switch refusals are
+        // not a "failed critic": stop the mission instead of burning every
+        // remaining critic call against a dead budget.
+        const fatal = FATAL_ERROR_RE.test(message) || (typeof error === "object" && error !== null && (error as { fatal?: boolean }).fatal === true);
+        if (fatal) throw error;
+        await emit("evolution.critique_failed", { proposalId: proposal.id, critic, error: message });
       }
     }
   }
@@ -279,13 +340,23 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
   // Validation passed on the originals; synthesis sees only repository-backed citations.
   for (const critique of critiques) critique.citations = partitionCitations(critique.citations, repoRoot).kept;
 
-  // Round 3 — synthesis; originals preserved verbatim by construction.
-  const synthesis = await deps.synthesize(active, critiques, context);
-  // Provenance: originals must round-trip unchanged, all four distinct
-  // strategy variants must be present, and every parent must be real.
-  if (JSON.stringify(synthesis.originals) !== JSON.stringify(active)) {
-    throw new Error("synthesis must preserve the original proposals verbatim");
+  // Round 3 — synthesis; originals preserved verbatim by construction. A
+  // completed synthesis is reused on resume when it still matches the
+  // active proposals; otherwise it is safely regenerated.
+  let synthesis: SynthesisOutput;
+  let reused = false;
+  const priorSynthesis = state.synthesis;
+  if (priorSynthesis !== undefined && JSON.stringify(priorSynthesis.originals) === JSON.stringify(active)) {
+    synthesis = priorSynthesis;
+    reused = true;
+  } else {
+    synthesis = await deps.synthesize(active, critiques, context);
+    if (JSON.stringify(synthesis.originals) !== JSON.stringify(active)) {
+      throw new Error("synthesis must preserve the original proposals verbatim");
+    }
   }
+  // Provenance: all four distinct strategy variants must be present, and
+  // every parent must be a real active proposal.
   const proposalIds = new Set(active.map((p) => p.id));
   const requiredVariantKinds = ["standalone", "synthesized", "minimal-risk", "high-impact"];
   const variantKinds = synthesis.variants.map((variant) => variant.kind);
@@ -300,7 +371,15 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
     for (const parent of variant.parentProposalIds) {
       if (!proposalIds.has(parent)) throw new Error(`synthesis variant ${variant.kind} references unknown proposal ${parent}`);
     }
-    await emit("evolution.variant", { kind: variant.kind, parents: variant.parentProposalIds });
+  }
+  if (reused) {
+    await emit("evolution.synthesis_reused", { variants: variantKinds });
+  } else {
+    state.synthesis = synthesis;
+    await persist("synthesis");
+    for (const variant of synthesis.variants) {
+      await emit("evolution.variant", { kind: variant.kind, parents: variant.parentProposalIds });
+    }
   }
 
   // Round 4 — candidates from synthesis compete; measurement decides; gates are absolute.
