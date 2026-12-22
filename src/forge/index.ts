@@ -1,0 +1,16 @@
+export { Forge } from "./forge.ts";
+export type { ForgeOptions, EditResult, DependencyReport, ImpactReport } from "./forge.ts";
+export { CodebaseStore } from "./store.ts";
+export type { StoreStats, SymbolHit, TextHit, StoredChunk, StoredEdge, StoredFileRow } from "./store.ts";
+export { indexRepository, gitHead } from "./indexer.ts";
+export type { IndexOptions, IndexResult } from "./indexer.ts";
+export { collectRepositoryFiles, buildAtlas, isTestFile } from "./atlas.ts";
+export type { RepositoryAtlas, AtlasFile, AtlasModule, FileKind } from "./atlas.ts";
+export { extractFileSymbols, detectLanguage } from "./languages.ts";
+export type { IndexedSymbol, SymbolKind, FileExtraction } from "./languages.ts";
+export { hybridRetrieve, cosine } from "./retrieve.ts";
+export type { RetrievalHit, RetrievalResult, RetrieveOptions } from "./retrieve.ts";
+export { readVerifiedSource, verifyIndexedSlice, auditClaims, parseCitation, safeRelativePath } from "./evidence.ts";
+export type { EvidenceStatus, EvidenceItem, VerifiedSource, ClaimAudit } from "./evidence.ts";
+export { composeContext, goalFiles, goalTokens } from "./context.ts";
+export type { ContextPackage, ContextSlice } from "./context.ts";

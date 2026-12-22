@@ -99,3 +99,8 @@ export { loadRoutes, parseRoutes, DEFAULT_ROUTES } from "./routing/model-routing
 export type { RouteSet, RoutePolicy, RouteStage, RouteBackend, AccountPool } from "./routing/model-routing.ts";
 export { createLiteLLMProvider, lintLitellmProxyConfig, assertLiteLLMBaseUrl } from "./routing/litellm.ts";
 export type { RouteDispatch, DispatchCaps } from "./lab/brokered-evolution.ts";
+export { Forge } from "./forge/forge.ts";
+export type { ForgeOptions, EditResult, DependencyReport } from "./forge/forge.ts";
+export { CodebaseStore, indexRepository } from "./forge/index.ts";
+export type { RepositoryAtlas, IndexResult, ContextPackage, EvidenceStatus, VerifiedSource, ClaimAudit, RetrievalResult, SymbolHit, TextHit } from "./forge/index.ts";
+export { hybridRetrieve, composeContext, readVerifiedSource, auditClaims } from "./forge/index.ts";
