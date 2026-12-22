@@ -1,7 +1,7 @@
 import { agent, createOmega, type ModelProvider } from "@future-agi/omega-core";
 import type { SafetyBroker } from "../safety/broker.ts";
-import { brokeredProvider } from "../crew/brokered-provider.ts";
-import { DEFAULT_ROUTES, type RouteSet, type RouteStage } from "../routing/model-routing.ts";
+import { brokeredProvider, NIM_MODEL_PRICING, type ModelPricing } from "../crew/brokered-provider.ts";
+import { DEFAULT_ROUTES, assertDirectRoutesMatch, type RouteSet, type RouteStage } from "../routing/model-routing.ts";
 import { createLiteLLMProvider } from "../routing/litellm.ts";
 import { OMEGA_ROLE_BRIEFS, PEER_REVIEW_BRIEF, SYNTHESIS_BRIEF } from "./evolution-roles.ts";
 import type { OmegaRole, OmegaProposal, PeerCritique, SynthesisOutput } from "./evolution-rounds.ts";
@@ -119,6 +119,18 @@ export interface RouteDecision {
   maxOutputTokens: number;
 }
 
+export interface RouteDispatch {
+  seq: number;
+  stage: RouteStage;
+  backend: RouteDecision["backend"];
+  model: string;
+  account: string;
+  maxOutputTokens: number;
+  at: string;
+  outcome: "attempt" | "success" | "error";
+  error?: string;
+}
+
 export function createBrokeredEvolution(options: {
   broker: SafetyBroker;
   provider: ModelProvider;
@@ -129,17 +141,75 @@ export function createBrokeredEvolution(options: {
   routes?: RouteSet;
   /** Required when any route uses the litellm backend. */
   litellmBaseUrl?: string;
+  /**
+   * The model the direct provider is actually configured with. Required
+   * whenever any route uses the direct backend; verified against the route
+   * table at construction so route decisions always name the real model.
+   * Defaults to OMEGA_MODEL from the environment.
+   */
+  directModel?: string;
   /** Called once per stage at construction with the resolved routing decision. */
   onRouteDecision?: (decision: RouteDecision) => void;
+  /**
+   * Called (and awaited) around every provider dispatch, with the selected
+   * route and the dispatch outcome. Failure to record aborts the dispatch —
+   * an unrecorded call must never reach a provider.
+   */
+  onDispatch?: (dispatch: RouteDispatch) => void | Promise<void>;
 }): BrokeredEvolution {
   const { broker, provider, cwd } = options;
   const routes = options.routes ?? DEFAULT_ROUTES;
+  const directModel = options.directModel ?? process.env.OMEGA_MODEL;
+  if (Object.values(routes).some((r) => r.backend === "direct")) {
+    if (!directModel) {
+      throw new Error("direct route(s) configured but no direct model is known: pass directModel or set OMEGA_MODEL");
+    }
+    assertDirectRoutesMatch(routes, directModel);
+  }
   const ids = Object.fromEntries(OMEGA_ROLES.map((r) => [r, `omega-${r}`])) as Record<OmegaRole, string>;
   // Per-stage providers from the routing table; every route still goes
   // through the broker. LiteLLM is a routing/adapter layer, never a spend
   // authority.
+  const pricingFor = (stage: RouteStage): ModelPricing => {
+    const route = routes[stage];
+    if (route.pricing) {
+      return {
+        inputUsdPerToken: route.pricing.inputUsdPerToken,
+        outputUsdPerToken: route.pricing.outputUsdPerToken,
+        reasoningUsdPerToken: route.pricing.reasoningUsdPerToken ?? route.pricing.outputUsdPerToken,
+      };
+    }
+    const known = NIM_MODEL_PRICING[route.model];
+    if (known) return known;
+    throw new Error(`no pricing for routed model ${route.model} (${stage}); add pricing to the route table — the broker will not guess`);
+  };
+  let dispatchSeq = 0;
+  const instrument = (stage: RouteStage, raw: ModelProvider): ModelProvider => {
+    if (!options.onDispatch) return raw;
+    const route = routes[stage];
+    const next = () => ++dispatchSeq;
+    return {
+      ...raw,
+      supports: raw.supports,
+      async generate(request: Parameters<ModelProvider["generate"]>[0]): ReturnType<ModelProvider["generate"]> {
+        const seq = next();
+        const base = { seq, stage, backend: route.backend, model: route.model, account: route.account, maxOutputTokens: route.maxOutputTokens, at: new Date().toISOString() };
+        await options.onDispatch!({ ...base, outcome: "attempt" });
+        try {
+          const response = await raw.generate(request);
+          await options.onDispatch!({ ...base, outcome: "success" });
+          return response;
+        } catch (error) {
+          await options.onDispatch!({ ...base, outcome: "error", error: error instanceof Error ? error.message : String(error) });
+          throw error;
+        }
+      },
+    };
+  };
   const stageProvider = (stage: RouteStage): ModelProvider => {
     const route = routes[stage];
+    // Fail before constructing anything if we cannot price this route.
+    const pricing = pricingFor(stage);
     let raw: ModelProvider;
     if (route.backend === "litellm") {
       raw = createLiteLLMProvider({ baseUrl: options.litellmBaseUrl ?? process.env.LITELLM_BASE_URL ?? "http://127.0.0.1:4000", route });
@@ -147,7 +217,7 @@ export function createBrokeredEvolution(options: {
       raw = provider;
     }
     options.onRouteDecision?.({ stage, backend: route.backend, model: route.model, account: route.account, maxOutputTokens: route.maxOutputTokens });
-    return brokeredProvider(raw, broker, `evolution-${stage}`, { maxOutputTokens: route.maxOutputTokens });
+    return brokeredProvider(instrument(stage, raw), broker, `evolution-${stage}`, { maxOutputTokens: route.maxOutputTokens, pricing });
   };
   const proposalProvider = stageProvider("proposal");
   const critiqueProvider = stageProvider("critique");

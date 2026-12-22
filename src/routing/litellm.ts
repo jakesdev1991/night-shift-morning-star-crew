@@ -1,4 +1,5 @@
 import { ChatCompletionsCompatibleProvider } from "@future-agi/omega-core";
+import YAML from "yaml";
 import type { RoutePolicy } from "./model-routing.ts";
 
 export interface LiteLLMOptions {
@@ -52,49 +53,65 @@ export function createLiteLLMProvider(options: LiteLLMOptions): ChatCompletionsC
   } as ConstructorParameters<typeof ChatCompletionsCompatibleProvider>[0]);
 }
 
+const FORBIDDEN_KEYS = new Set([
+  "fallbacks",
+  "default_fallbacks",
+  "fallbacks_by_model",
+  "retry_policy",
+  "retrypolicy",
+]);
+
+const isPlainObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
 /**
- * Lint a LiteLLM proxy config for the rules this project depends on.
+ * Structurally lint a LiteLLM proxy config (real YAML parse, recursive walk).
  * The broker is the only authority over spend; the proxy must not retry,
  * fall back, or reroute across accounts on its own.
  *
- * Rejects: num_retries > 0, any fallbacks/default_fallbacks/allowed_fails
- * entries, and retries nested anywhere under retry_policy.
+ * Rejects anywhere in the tree: num_retries > 0, non-zero allowed_fails,
+ * and any non-empty fallbacks/default_fallbacks/fallbacks_by_model/retry_policy
+ * mapping or sequence. Also rejects configs that fail to parse.
  */
 export function lintLitellmProxyConfig(yamlText: string): { ok: boolean; issues: string[] } {
+  let doc: unknown;
+  try {
+    doc = YAML.parse(yamlText);
+  } catch (error) {
+    return { ok: false, issues: [`YAML parse error: ${(error as Error).message}`] };
+  }
   const issues: string[] = [];
-  const lines = yamlText.split("\n");
-  for (const [index, raw] of lines.entries()) {
-    const line = raw.trim();
-    if (!line || line.startsWith("#")) continue;
-    const mRetries = /^num_retries\s*:\s*(\d+)/.exec(line);
-    if (mRetries && Number(mRetries[1]) > 0) {
-      issues.push(`line ${index + 1}: num_retries=${mRetries[1]} — the broker owns retries; set 0`);
+  const visit = (node: unknown, path: string): void => {
+    if (Array.isArray(node)) {
+      node.forEach((item, i) => visit(item, `${path}[${i}]`));
+      return;
     }
-    const fb = /^(fallbacks|default_fallbacks|fallbacks_by_model)\s*:(.*)$/.exec(line);
-    if (fb) {
-      const value = fb[2].trim();
-      const emptyLiteral = /^(\[\s*\]|\{\s*\}|false|null|~)$/.test(value);
-      // An empty inline value is only safe if the next meaningful line is not a list item.
-      let inlineEmpty = value === "";
-      if (inlineEmpty) {
-        for (let j = index + 1; j < lines.length; j += 1) {
-          const next = lines[j].trim();
-          if (!next || next.startsWith("#")) continue;
-          inlineEmpty = !next.startsWith("-");
-          break;
+    if (!isPlainObject(node)) return;
+    for (const [key, value] of Object.entries(node)) {
+      const here = path ? `${path}.${key}` : key;
+      const normalized = key.toLowerCase();
+      if (normalized === "num_retries") {
+        const n = typeof value === "string" ? Number(value) : value;
+        if (typeof n !== "number" || !Number.isFinite(n) || n !== 0) {
+          issues.push(`${here}: num_retries must be 0 (got ${JSON.stringify(value)})`);
+        }
+      } else if (normalized === "allowed_fails") {
+        const n = typeof value === "string" ? Number(value) : value;
+        if (typeof n === "number" && n > 0) {
+          issues.push(`${here}: allowed_fails=${n} — a deployment must fail, not failover silently`);
+        }
+      } else if (FORBIDDEN_KEYS.has(normalized)) {
+        const empty =
+          value === null || value === false ||
+          (Array.isArray(value) && value.length === 0) ||
+          (isPlainObject(value) && Object.keys(value).length === 0);
+        if (!empty) {
+          issues.push(`${here}: fallback/retry policy configured — cross-model or cross-account failover must not happen inside the proxy`);
         }
       }
-      if (!emptyLiteral && !inlineEmpty) {
-        issues.push(`line ${index + 1}: fallbacks configured — cross-model/account failover must not happen inside the proxy`);
-      }
+      visit(value, here);
     }
-    const allowed = /^allowed_fails\s*:\s*(\d+)/.exec(line);
-    if (allowed && Number(allowed[1]) > 0) {
-      issues.push(`line ${index + 1}: allowed_fails=${allowed[1]} — a deployment must fail, not failover silently`);
-    }
-    if (/^num_retries\s*:\s*[^0\s]/.test(line)) {
-      issues.push(`line ${index + 1}: num_retries must be 0`);
-    }
-  }
+  };
+  visit(doc, "");
   return { ok: issues.length === 0, issues };
 }
