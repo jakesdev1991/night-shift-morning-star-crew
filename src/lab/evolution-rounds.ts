@@ -102,10 +102,12 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
   };
 
   try {
-  // Round 1 — independent proposals, one per role, in parallel. A role that
-  // fails validation is retried once; a role that fails twice is recorded
-  // and excluded. Every started call is awaited to settlement (allSettled),
-  // so no provider call is left running when the mission ends.
+  // Round 1 — independent proposals, one per role, SEQUENTIALLY. Five
+  // parallel long-reasoning calls stall the provider (first-byte timeouts
+  // on every role, proven live 2026-12-22) and the retries then decline;
+  // one role at a time answers cleanly. A role that fails validation is
+  // retried once; a role that fails twice is recorded and excluded. A
+  // fatal broker error stops the round without starting remaining roles.
   const proposeWithRetry = async (role: (typeof OMEGA_ROLES)[number]): Promise<OmegaProposal> => {
     let lastError: unknown;
     for (let attempt = 1; attempt <= 2; attempt += 1) {
@@ -127,7 +129,17 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
     }
     throw lastError instanceof Error ? lastError : new Error(String(lastError));
   };
-  const settled = await Promise.allSettled(OMEGA_ROLES.map(proposeWithRetry));
+  const settled: Array<PromiseSettledResult<OmegaProposal>> = [];
+  for (const role of OMEGA_ROLES) {
+    try {
+      settled.push({ status: "fulfilled", value: await proposeWithRetry(role) });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const fatal = FATAL_ERROR_RE.test(message) || (typeof error === "object" && error !== null && (error as { fatal?: boolean }).fatal === true);
+      if (fatal) throw error;
+      settled.push({ status: "rejected", reason: error });
+    }
+  }
   const proposals: OmegaProposal[] = [];
   const roleFailures: string[] = [];
   for (const [index, outcome] of settled.entries()) {

@@ -5,6 +5,7 @@ import { runEvolutionMission } from "../src/lab/mission.ts";
 import { RunLog, verifyRunLog } from "../src/evidence/run-log.ts";
 import { loadRoutes } from "../src/routing/model-routing.ts";
 import { morningReportFromRunLog } from "../src/reporting/run-report.ts";
+import { buildCodeIntelligence } from "../src/intelligence/index-manager.ts";
 import { writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -21,6 +22,11 @@ await runLog.append("smoke.start", { summary: "supervised live smoke, native Ome
 let outcome = "unknown";
 try {
   const routes = loadRoutes();
+  // Goal + symbol context must reach the roles; without intelligence and
+  // repoRoot the mission context was empty and every role declined
+  // (proven live 2026-12-22). The goal itself is prepended by
+  // runEvolutionMission; intelligence adds bounded symbol slices.
+  const intelligence = await buildCodeIntelligence(process.cwd());
   const evolution = createBrokeredEvolution({
     broker,
     provider: createGatewayProvider(),
@@ -34,6 +40,8 @@ try {
     plan: async () => [],
     evaluate: async () => ({ gates: [{ name: "tests", state: "unknown" }, { name: "sonar", state: "unknown" }, { name: "review", state: "unknown" }], changedPaths: [], scores: { maintainability: 0, simplicity: 0, impact: 0 } }),
     maxCandidates: 4,
+    intelligence,
+    repoRoot: process.cwd(),
     runLog,
     native: evolution,
     settle: () => broker.drain(30_000),

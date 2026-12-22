@@ -1,7 +1,8 @@
 import type { OmegaRole } from "./evolution-rounds.ts";
 
 /** Role briefs for the five independent Omega proposers. */
-const OUTPUT_CONTRACT = "Output contract: respond with ONLY JSON. Either {\"decline\": true, \"reason\": string} when no change is genuinely justified, or {\"summary\": string, \"changes\": [{\"path\": string, \"description\": string}], \"risks\": string[], \"evidenceRefs\": string[]} with a NON-EMPTY changes array. Never invent changes to satisfy the format; declining is a valid outcome. Keep the response under 1200 tokens.";
+const CONTEXT_NOTE = "The user message contains MISSION CONTEXT: the goal, the base commit, and the actual contents of the target files. That is your evidence base — do not claim context, files, or requirements are missing. Decline only if those specific files genuinely need no change for the stated goal. ";
+const OUTPUT_CONTRACT = CONTEXT_NOTE + "Output contract: respond with ONLY JSON: {\"summary\": string, \"changes\": [{\"path\": string, \"description\": string}], \"risks\": string[], \"evidenceRefs\": string[]} with a NON-EMPTY changes array naming files from the mission context. Only if those files genuinely need no change, respond {\"decline\": true, \"reason\": string} instead. Never invent paths. Keep the JSON under 1200 tokens.";
 
 export const OMEGA_ROLE_BRIEFS: Record<OmegaRole, string> = {
   architect:

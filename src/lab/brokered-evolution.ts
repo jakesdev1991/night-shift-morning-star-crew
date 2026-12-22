@@ -39,7 +39,7 @@ function fatal(error: unknown): Error {
   return wrapped;
 }
 
-function parseProposal(raw: unknown): Omit<OmegaProposal, "id" | "role"> {
+function parseProposal(raw: unknown, context = ""): Omit<OmegaProposal, "id" | "role"> {
   const o = raw as Record<string, unknown>;
   // A role may explicitly decline: concrete, honest "no change justified".
   if (o?.decline === true) {
@@ -59,6 +59,16 @@ function parseProposal(raw: unknown): Omit<OmegaProposal, "id" | "role"> {
     return { path: asString(cc?.path, `changes[${i}].path`), description: asString(cc?.description, `changes[${i}].description`) };
   });
   if (parsedChanges.length === 0) throw new Error("proposal.changes must not be empty (or decline explicitly with {\"decline\": true, \"reason\": string})");
+  // Hallucinated paths are not evidence. Every changed path must be named
+  // in the mission context the role was actually given (proven live
+  // 2026-12-22: invented src/gateway/*.ts and *.go paths).
+  if (context) {
+    for (const change of parsedChanges) {
+      if (!context.includes(change.path)) {
+        throw new Error(`proposal path not in mission context: ${change.path} (use only files named in the context, or decline)`);
+      }
+    }
+  }
   return {
     summary: asString(o.summary, "summary"),
     changes: parsedChanges,
@@ -122,6 +132,8 @@ export interface RouteDecision {
 export interface RouteDispatch {
   seq: number;
   stage: RouteStage;
+  /** Omega agent id that requested the call (per-role cap attribution). */
+  agentId: string;
   backend: RouteDecision["backend"];
   model: string;
   account: string;
@@ -130,6 +142,30 @@ export interface RouteDispatch {
   outcome: "attempt" | "success" | "error";
   error?: string;
 }
+
+/**
+ * Hard dispatch caps for one brokered-evolution instance (one mission).
+ * A role's Omega run can loop model turns internally; without a cap a
+ * single proposal stage burned 86 dispatches / 344,687 tokens live
+ * (2026-12-22) and produced zero proposals. Caps are enforced before
+ * dispatch — a capped call never reaches the broker or the provider —
+ * and every cap refusal is emitted through onDispatch as an error event.
+ */
+export interface DispatchCaps {
+  /** Max provider dispatches per (stage, agent) pair. */
+  perRole?: Partial<Record<RouteStage, number>>;
+  /** Max provider dispatches per stage across all roles. */
+  perStage?: Partial<Record<RouteStage, number>>;
+}
+
+export const DEFAULT_DISPATCH_CAPS: Required<{ [K in keyof DispatchCaps]: Record<RouteStage, number> }> = {
+  // proposal: initial + repair, across the rounds-level retry (2x2).
+  // critique: one critic reviews up to 4 proposals, 2 dispatches each.
+  // synthesis: one call plus one spare turn.
+  perRole: { proposal: 4, critique: 8, synthesis: 2 },
+  // proposal: 5 roles x per-role cap. critique: 5 active x 4 critics.
+  perStage: { proposal: 20, critique: 20, synthesis: 2 },
+};
 
 export function createBrokeredEvolution(options: {
   broker: SafetyBroker;
@@ -156,6 +192,8 @@ export function createBrokeredEvolution(options: {
    * an unrecorded call must never reach a provider.
    */
   onDispatch?: (dispatch: RouteDispatch) => void | Promise<void>;
+  /** Hard per-role / per-stage dispatch caps. Defaults to DEFAULT_DISPATCH_CAPS. */
+  dispatchCaps?: DispatchCaps;
 }): BrokeredEvolution {
   const { broker, provider, cwd } = options;
   const routes = options.routes ?? DEFAULT_ROUTES;
@@ -183,24 +221,53 @@ export function createBrokeredEvolution(options: {
     if (known) return known;
     throw new Error(`no pricing for routed model ${route.model} (${stage}); add pricing to the route table — the broker will not guess`);
   };
+  const caps = {
+    perRole: { ...DEFAULT_DISPATCH_CAPS.perRole, ...options.dispatchCaps?.perRole },
+    perStage: { ...DEFAULT_DISPATCH_CAPS.perStage, ...options.dispatchCaps?.perStage },
+  };
+  for (const [kind, table] of Object.entries(caps)) {
+    for (const [stage, cap] of Object.entries(table)) {
+      if (!Number.isSafeInteger(cap) || cap < 1) {
+        throw new Error(`dispatch cap ${kind}.${stage} must be a positive safe integer, got ${cap}`);
+      }
+    }
+  }
   let dispatchSeq = 0;
+  const stageDispatches = new Map<RouteStage, number>();
+  const roleDispatches = new Map<string, number>();
   const instrument = (stage: RouteStage, raw: ModelProvider): ModelProvider => {
-    if (!options.onDispatch) return raw;
     const route = routes[stage];
-    const next = () => ++dispatchSeq;
     return {
       ...raw,
       supports: raw.supports,
       async generate(request: Parameters<ModelProvider["generate"]>[0]): ReturnType<ModelProvider["generate"]> {
-        const seq = next();
-        const base = { seq, stage, backend: route.backend, model: route.model, account: route.account, maxOutputTokens: route.maxOutputTokens, at: new Date().toISOString() };
-        await options.onDispatch!({ ...base, outcome: "attempt" });
+        const agentId = request.agent?.id || `evolution-${stage}`;
+        const roleKey = `${stage}:${agentId}`;
+        const roleCount = roleDispatches.get(roleKey) ?? 0;
+        const stageCount = stageDispatches.get(stage) ?? 0;
+        const seq = ++dispatchSeq;
+        const base = { seq, stage, agentId, backend: route.backend, model: route.model, account: route.account, maxOutputTokens: route.maxOutputTokens, at: new Date().toISOString() };
+        const capError =
+          roleCount >= caps.perRole[stage]
+            ? `dispatch cap exceeded: ${roleKey} already used ${roleCount}/${caps.perRole[stage]} dispatches; refusing further provider calls for this role`
+            : stageCount >= caps.perStage[stage]
+              ? `dispatch cap exceeded: stage ${stage} already used ${stageCount}/${caps.perStage[stage]} dispatches; refusing further provider calls for this stage`
+              : null;
+        if (capError) {
+          // Fail closed before dispatch: no broker reservation, no provider
+          // call. The refusal itself is evidence and is recorded first.
+          await options.onDispatch?.({ ...base, outcome: "error", error: capError });
+          throw new Error(capError);
+        }
+        roleDispatches.set(roleKey, roleCount + 1);
+        stageDispatches.set(stage, stageCount + 1);
+        await options.onDispatch?.({ ...base, outcome: "attempt" });
         try {
           const response = await raw.generate(request);
-          await options.onDispatch!({ ...base, outcome: "success" });
+          await options.onDispatch?.({ ...base, outcome: "success" });
           return response;
         } catch (error) {
-          await options.onDispatch!({ ...base, outcome: "error", error: error instanceof Error ? error.message : String(error) });
+          await options.onDispatch?.({ ...base, outcome: "error", error: error instanceof Error ? error.message : String(error) });
           throw error;
         }
       },
@@ -232,6 +299,9 @@ export function createBrokeredEvolution(options: {
         model: { proposal: proposalProvider, critique: critiqueProvider, synthesis: synthProvider }[stage].id,
         tools: [],
         handoffs: [],
+        // Bound reasoning burn; the JSON answer is short and the context
+        // is already curated. Unbounded reasoning truncated live runs.
+        reasoningEffort: "low",
         description: instructions.slice(0, 200),
       });
     const proposalAgents = OMEGA_ROLES.map((role) =>
@@ -241,10 +311,19 @@ export function createBrokeredEvolution(options: {
       mk("critique", ids[role], `${PEER_REVIEW_BRIEF} Respond with ONLY a JSON object, no prose.`),
     );
     const synthAgents = [mk("synthesis", "synth", `${SYNTHESIS_BRIEF} Respond with ONLY a JSON object, no prose.`)];
+    // Bounded turns and no transport retries: these agents answer one JSON
+    // object and have no tools. Omega's defaults (8 turns, retrying model
+    // calls) let a single role loop dispatches unbounded; the dispatch
+    // caps above are the hard boundary, this keeps normal runs at 1 call.
+    // askAgents: Omega offers ask_agent delegation tools by default when
+    // multiple agents are registered; roles then delegate to each other
+    // instead of answering (the live dispatch loop). These roles are
+    // independent by design — no delegation, no tools.
+    const bounded = { maxTurns: 2, modelRetry: false, askAgents: false } as const;
     const apps = {
-      proposal: createOmega({ agents: proposalAgents, providers: [proposalProvider], defaultAgent: `proposal-${ids.architect}` }),
-      critique: createOmega({ agents: critiqueAgents, providers: [critiqueProvider], defaultAgent: `critique-${ids.architect}` }),
-      synthesis: createOmega({ agents: synthAgents, providers: [synthProvider], defaultAgent: "synthesis-synth" }),
+      proposal: createOmega({ agents: proposalAgents, providers: [proposalProvider], defaultAgent: `proposal-${ids.architect}`, ...bounded }),
+      critique: createOmega({ agents: critiqueAgents, providers: [critiqueProvider], defaultAgent: `critique-${ids.architect}`, ...bounded }),
+      synthesis: createOmega({ agents: synthAgents, providers: [synthProvider], defaultAgent: "synthesis-synth", ...bounded }),
     };
     return async (role: string, input: string): Promise<string> => {
       const [stage, rest] = role.split(":", 2);
@@ -276,21 +355,34 @@ export function createBrokeredEvolution(options: {
 
   return {
     propose: async (role, context) => {
-      const prompt = `MISSION CONTEXT:\n${context}\n\nPropose your solution as JSON. If you can name a concrete change, return {"summary":string,"changes":[{"path":string,"description":string}],"risks":string[],"evidenceRefs":string[]} with a NON-EMPTY changes array. If genuinely nothing is worth changing, return {"decline":true,"reason":string} — do not invent changes.`;
+      const prompt = `MISSION CONTEXT:\n${context}\n\nPropose your solution as JSON. Every changes path MUST be a file named in the MISSION CONTEXT above; invented paths are rejected. If you can name a concrete change, return {"summary":string,"changes":[{"path":string,"description":string}],"risks":string[],"evidenceRefs":string[]} with a NON-EMPTY changes array. If genuinely nothing is worth changing, return {"decline":true,"reason":string} — do not invent changes.`;
       try {
-        return parseProposal(await call("proposal", prompt, role));
+        return parseProposal(await call("proposal", prompt, role), context);
       } catch (error) {
         if ((error as { fatal?: boolean }).fatal) throw error;
         const repair = `Your previous response was invalid: ${(error as Error).message}\n\nReply with ONLY the corrected JSON object for the same task. Either a complete proposal with a non-empty changes array, or {"decline":true,"reason":string}. No prose.`;
-        return parseProposal(await call("proposal", repair, role));
+        return parseProposal(await call("proposal", repair, role), context);
       }
     },
-    critique: async (critic, proposal, context) =>
-      parseCritique(await call("critique", `${PEER_REVIEW_BRIEF}\n\nCONTEXT:\n${context}\n\nPROPOSAL (${proposal.role}):\n${JSON.stringify(proposal)}\n\nRespond as JSON: {"weaknesses":string[],"missingConsiderations":string[],"citations":string[],"verdict":"support"|"challenge"|"reject"}`, critic)),
-    synthesize: async (proposals, critiques, context) =>
-      parseSynthesis(
-        await call("synthesis", `${SYNTHESIS_BRIEF}\n\nCONTEXT:\n${context}\n\nPROPOSALS:\n${JSON.stringify(proposals)}\n\nCRITIQUES:\n${JSON.stringify(critiques)}\n\nRespond as JSON: {"variants":[{"kind":"standalone"|"synthesized"|"minimal-risk"|"high-impact","description":string,"parentProposalIds":string[],"retained":string[],"discarded":string[],"combined":string[],"rationale":string}]}`),
-        proposals,
-      ),
+    critique: async (critic, proposal, context) => {
+      const prompt = `${PEER_REVIEW_BRIEF}\n\nCONTEXT:\n${context}\n\nPROPOSAL (${proposal.role}):\n${JSON.stringify(proposal)}\n\nRespond as JSON: {"weaknesses":string[],"missingConsiderations":string[],"citations":string[],"verdict":"support"|"challenge"|"reject"}`;
+      try {
+        return parseCritique(await call("critique", prompt, critic));
+      } catch (error) {
+        if ((error as { fatal?: boolean }).fatal) throw error;
+        const repair = `Your previous response was invalid: ${(error as Error).message}\n\nReply with ONLY the corrected JSON object: {"weaknesses":string[],"missingConsiderations":string[],"citations":string[],"verdict":"support"|"challenge"|"reject"}. No prose.`;
+        return parseCritique(await call("critique", repair, critic));
+      }
+    },
+    synthesize: async (proposals, critiques, context) => {
+      const prompt = `${SYNTHESIS_BRIEF}\n\nCONTEXT:\n${context}\n\nPROPOSALS:\n${JSON.stringify(proposals)}\n\nCRITIQUES:\n${JSON.stringify(critiques)}\n\nRespond as JSON: {"variants":[{"kind":"standalone"|"synthesized"|"minimal-risk"|"high-impact","description":string,"parentProposalIds":string[],"retained":string[],"discarded":string[],"combined":string[],"rationale":string}]}`;
+      try {
+        return parseSynthesis(await call("synthesis", prompt), proposals);
+      } catch (error) {
+        if ((error as { fatal?: boolean }).fatal) throw error;
+        const repair = `Your previous response was invalid: ${(error as Error).message}\n\nReply with ONLY the corrected JSON object for the same synthesis task, parentProposalIds drawn from: ${proposals.map((p) => p.id).join(", ")}. No prose.`;
+        return parseSynthesis(await call("synthesis", repair), proposals);
+      }
+    },
   };
 }

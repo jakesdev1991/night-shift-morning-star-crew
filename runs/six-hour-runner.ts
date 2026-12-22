@@ -18,6 +18,8 @@ import { createBrokeredEvolution } from "../src/lab/brokered-evolution.ts";
 import { runEvolutionMission } from "../src/lab/mission.ts";
 import { RunLog, verifyRunLog } from "../src/evidence/run-log.ts";
 import { morningReportFromRunLog } from "../src/reporting/run-report.ts";
+import { buildCodeIntelligence } from "../src/intelligence/index-manager.ts";
+import { loadRoutes } from "../src/routing/model-routing.ts";
 
 const sh = promisify(execFile);
 
@@ -63,6 +65,11 @@ async function localRecall() {
   }
 }
 
+// Built once: symbol-aware context for every cycle. Without intelligence
+// and repoRoot the roles see no repository context and decline; the goal
+// is prepended by runEvolutionMission itself.
+const intelligence = await buildCodeIntelligence(process.cwd());
+
 await runLog.append("run.start", {
   summary: "unattended run, Omega evolution only, no Tirion",
   hours, model: process.env.OMEGA_MODEL, baseCommit,
@@ -87,7 +94,13 @@ while (Date.now() < deadline) {
   await runLog.append("cycle.start", { summary: `cycle ${cycle}`, cycle, baseCommit });
   try {
     const memory = { recall: async () => localRecall() };
-    const evolution = createBrokeredEvolution({ broker, provider: createGatewayProvider(), cwd: process.cwd() });
+    const evolution = createBrokeredEvolution({
+      broker,
+      provider: createGatewayProvider(),
+      cwd: process.cwd(),
+      routes: loadRoutes(),
+      onDispatch: async (d) => { await runLog.append(d.outcome === "attempt" ? "route.dispatch" : `route.dispatch_${d.outcome}`, d as unknown as Record<string, unknown>); },
+    });
     const result = await runEvolutionMission({
       mission: {
         kind: "evolution",
@@ -109,6 +122,8 @@ while (Date.now() < deadline) {
       }),
       plan: async () => { throw new Error("planner path is not used in native mode"); },
       maxCandidates: 4,
+      intelligence,
+      repoRoot: process.cwd(),
       runLog,
       native: evolution,
       settle: () => broker.drain(30_000),

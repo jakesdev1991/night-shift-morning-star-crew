@@ -86,7 +86,7 @@ export type { BuiltContext, ContextRequest, ContextSlice } from "./intelligence/
 export { buildCodeIntelligence } from "./intelligence/index-manager.ts";
 export type { CodeIntelligence } from "./intelligence/index-manager.ts";
 export { TIRION_PER_CALL_METERING } from "./execution/tirion.ts";
-export { createBrokeredEvolution } from "./lab/brokered-evolution.ts";
+export { createBrokeredEvolution, DEFAULT_DISPATCH_CAPS } from "./lab/brokered-evolution.ts";
 export type { BrokeredEvolution } from "./lab/brokered-evolution.ts";
 export { verifyCandidateSonar } from "./verification/candidate-sonar.ts";
 export type { SonarVerification, SonarVerifyOptions } from "./verification/candidate-sonar.ts";
@@ -95,4 +95,4 @@ export { createSandboxedTirionExecutor, buildTirionSandboxArgs } from "./executi
 export { loadRoutes, parseRoutes, DEFAULT_ROUTES } from "./routing/model-routing.ts";
 export type { RouteSet, RoutePolicy, RouteStage, RouteBackend, AccountPool } from "./routing/model-routing.ts";
 export { createLiteLLMProvider, lintLitellmProxyConfig, assertLiteLLMBaseUrl } from "./routing/litellm.ts";
-export type { RouteDispatch } from "./lab/brokered-evolution.ts";
+export type { RouteDispatch, DispatchCaps } from "./lab/brokered-evolution.ts";

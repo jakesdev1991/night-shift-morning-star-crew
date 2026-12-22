@@ -82,7 +82,7 @@ test("brokered evolution parses model JSON strictly", async () => {
     },
   });
   void responses;
-  const proposal = await evo.propose("architect", "ctx");
+  const proposal = await evo.propose("architect", "ctx src/b.ts");
   assert.equal(proposal.summary, "s");
   const critique = await evo.critique("performance", { id: "p1", role: "architect", ...proposal }, "ctx");
   assert.equal(critique.verdict, "challenge");
@@ -94,7 +94,7 @@ test("brokered evolution parses model JSON strictly", async () => {
     directModel: "nvidia/nemotron-3.5-super-vl-120b-a12b",
     runAgent: async () => "not json at all",
   });
-  await assert.rejects(() => bad.propose("architect", "ctx"));
+  await assert.rejects(() => bad.propose("architect", "ctx src/b.ts"));
 });
 
 test("candidate sonar verification fails closed", async () => {
@@ -240,5 +240,5 @@ test("brokered propose rejects missing changes array", async () => {
     directModel: "nvidia/nemotron-3.5-super-vl-120b-a12b",
     runAgent: async () => JSON.stringify({ summary: "s" }),
   });
-  await assert.rejects(() => evo.propose("architect", "ctx"), /changes/);
+  await assert.rejects(() => evo.propose("architect", "ctx src/b.ts"), /changes/);
 });
