@@ -69,7 +69,22 @@ export async function buildContext(
   const wantedFiles = new Set<string>(request.files ?? []);
   const wantedSymbols = new Set((request.symbols ?? []).map((s) => s.toLowerCase()));
 
-  // 1) Exact symbol bodies for requested symbols.
+  // 1) Explicitly requested files first: bounded head slice. Files the
+  // caller named are the strongest signal and must not be crowded out
+  // of the budget by symbol matches.
+  for (const file of request.files ?? []) {
+    if (slices.some((s) => s.path === file && s.reason.startsWith("file:"))) continue;
+    try {
+      const lines = await linesOf(file);
+      const body = lines.slice(0, 200).join("\n");
+      if (!push({ path: file, startLine: 1, endLine: Math.min(lines.length, 200), content: body, reason: "file:bounded-head" })) break;
+    } catch {
+      // Missing file: skip; caller sees it absent from slices.
+    }
+  }
+
+
+  // 2) Exact symbol bodies for requested symbols.
   for (const symbol of index.all()) {
     if (!wantedSymbols.has(symbol.name.toLowerCase())) continue;
     const lines = await linesOf(symbol.file);
@@ -78,7 +93,7 @@ export async function buildContext(
     wantedFiles.add(symbol.file);
   }
 
-  // 2) Dependents of matched files, signatures only.
+  // 3) Dependents of matched files, signatures only.
   if (request.includeDependents) {
     const dependents = new Set<string>();
     for (const file of [...wantedFiles]) {
@@ -88,18 +103,6 @@ export async function buildContext(
       const sigs = index.all().filter((s) => s.file === dep).map((s) => `${s.line}: ${s.signature ?? s.name}`);
       if (!sigs.length) continue;
       if (!push({ path: dep, startLine: 1, endLine: 1, content: sigs.join("\n"), reason: "dependent-signatures" })) break;
-    }
-  }
-
-  // 3) Explicitly requested files: bounded head slice.
-  for (const file of request.files ?? []) {
-    if (slices.some((s) => s.path === file && s.reason.startsWith("file:"))) continue;
-    try {
-      const lines = await linesOf(file);
-      const body = lines.slice(0, 200).join("\n");
-      if (!push({ path: file, startLine: 1, endLine: Math.min(lines.length, 200), content: body, reason: "file:bounded-head" })) break;
-    } catch {
-      // Missing file: skip; caller sees it absent from slices.
     }
   }
 

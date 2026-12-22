@@ -302,7 +302,11 @@ export function createBrokeredEvolution(options: {
     // object and have no tools. Omega's defaults (8 turns, retrying model
     // calls) let a single role loop dispatches unbounded; the dispatch
     // caps above are the hard boundary, this keeps normal runs at 1 call.
-    const bounded = { maxTurns: 2, modelRetry: false } as const;
+    // askAgents: Omega offers ask_agent delegation tools by default when
+    // multiple agents are registered; roles then delegate to each other
+    // instead of answering (the live dispatch loop). These roles are
+    // independent by design — no delegation, no tools.
+    const bounded = { maxTurns: 2, modelRetry: false, askAgents: false } as const;
     const apps = {
       proposal: createOmega({ agents: proposalAgents, providers: [proposalProvider], defaultAgent: `proposal-${ids.architect}`, ...bounded }),
       critique: createOmega({ agents: critiqueAgents, providers: [critiqueProvider], defaultAgent: `critique-${ids.architect}`, ...bounded }),

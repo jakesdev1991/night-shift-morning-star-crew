@@ -11,13 +11,33 @@ export interface MissionRun { context: Array<{ record: MemoryRecord; similarity:
 
 const SYMBOL_TOKEN = /\b[A-Za-z_][A-Za-z0-9_]{2,}\b/g;
 
-/** Pull symbol-like tokens out of the mission goal to seed symbol-aware context. */
-function goalSymbols(goal: string): string[] {
-  const stop = new Set(["the", "and", "for", "with", "that", "this", "from", "into", "overnight", "mission"]);
+/** File paths named in the goal are the strongest context signal. */
+function goalFiles(goal: string): string[] {
   const seen = new Set<string>();
-  for (const match of goal.matchAll(SYMBOL_TOKEN)) {
+  for (const match of goal.matchAll(/[\w@][\w./-]*\.(?:ts|tsx|mts|cts|js|mjs|md|json|ya?ml)\b/g)) {
+    seen.add(match[0]);
+  }
+  return [...seen].slice(0, 8);
+}
+
+/**
+ * Pull symbol-like tokens out of the mission goal to seed symbol-aware
+ * context. Only identifier-shaped tokens with internal structure
+ * (camelCase, PascalCase, snake_case) count: plain English words and
+ * path fragments ("run", "log", "src", "ts") matched unrelated symbols
+ * across the repo and crowded the real target files out of the budget
+ * (proven live 2026-12-22: roles declined, target contents absent).
+ */
+function goalSymbols(goal: string, index?: CodeIntelligence["index"]): string[] {
+  const withoutPaths = goal.replace(/[\w@][\w./-]*\.(?:ts|tsx|mts|cts|js|mjs|md|json|ya?ml)\b/g, " ");
+  const seen = new Set<string>();
+  for (const match of withoutPaths.matchAll(SYMBOL_TOKEN)) {
     const token = match[0];
-    if (!stop.has(token.toLowerCase())) seen.add(token);
+    const structured = /[a-z][A-Z]/.test(token) || /^[A-Z][a-z]+[A-Z]/.test(token) || token.includes("_");
+    // Plain names count only when they actually name a function/class/
+    // method/interface in the index — not variables, not English words.
+    const indexed = token.length >= 4 && (index?.find(token) ?? []).some((sym) => sym.kind !== "variable");
+    if (structured || indexed) seen.add(token);
   }
   return [...seen].slice(0, 24);
 }
@@ -72,9 +92,10 @@ export async function runEvolutionMission(options: {
   const context = await options.memory.recall(`${options.mission.kind}: ${options.mission.goal}`, options.contextLimit ?? 5, options.signal);
 
   if (options.intelligence && options.repoRoot) {
-    const symbols = goalSymbols(options.mission.goal);
+    const symbols = goalSymbols(options.mission.goal, options.intelligence.index);
     const built = await buildContext(options.repoRoot, options.intelligence.index, options.intelligence.graph, {
       symbols,
+      files: goalFiles(options.mission.goal),
       includeDependents: true,
       maxChars: 16_000,
     });

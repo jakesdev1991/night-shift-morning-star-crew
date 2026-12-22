@@ -23,6 +23,7 @@ const proposalJson = JSON.stringify({
 
 function fakeEvolution(dispatchCaps: Parameters<typeof createBrokeredEvolution>[0]["dispatchCaps"]) {
   let calls = 0;
+  const toolNames: string[] = [];
   const events: Array<Record<string, unknown>> = [];
   const evo = createBrokeredEvolution({
     broker: { run: async (_e: unknown, fn: () => Promise<{ result: unknown }>) => (await fn()).result } as never,
@@ -30,8 +31,9 @@ function fakeEvolution(dispatchCaps: Parameters<typeof createBrokeredEvolution>[
       id: "echo",
       supports: ["text"],
       honorsMaxOutputTokens: true,
-      generate: async () => {
+      generate: async (req: { tools?: Array<{ name?: string }> }) => {
         calls += 1;
+        toolNames.push(...(req.tools ?? []).map((t) => t.name ?? ""));
         return { content: proposalJson, usage: { totalTokens: 10 } };
       },
     } as never,
@@ -41,7 +43,7 @@ function fakeEvolution(dispatchCaps: Parameters<typeof createBrokeredEvolution>[
     dispatchCaps,
     onDispatch: (d) => { events.push(d as unknown as Record<string, unknown>); },
   });
-  return { evo, events, calls: () => calls };
+  return { evo, events, toolNames, calls: () => calls };
 }
 
 test("per-role dispatch cap fails closed before the provider is called again", async () => {
@@ -135,7 +137,8 @@ test("intelligence wiring adds symbol context for goal symbols", async () => {
     /insufficient proposals/,
   );
   assert.match(seen, /MISSION GOAL/);
-  assert.match(seen, /verifyRunLog/);
+  assert.match(seen, /src\/run-log\.ts/);
+  assert.match(seen, /export function verifyRunLog/);
 });
 
 test("shipped runners wire goal context, intelligence, and dispatch evidence", async () => {
@@ -146,4 +149,11 @@ test("shipped runners wire goal context, intelligence, and dispatch evidence", a
     assert.match(source, /repoRoot: process\.cwd\(\)/, `${runner} must pass repoRoot`);
     assert.match(source, /onDispatch/, `${runner} must record dispatch evidence`);
   }
+});
+
+test("roles are never offered ask_agent delegation tools", async () => {
+  const { evo, toolNames } = fakeEvolution(undefined);
+  await evo.propose("architect", "ctx");
+  assert.ok(!toolNames.includes("ask_agent"), `delegation tool leaked: ${toolNames.join(",")}`);
+  assert.ok(!toolNames.includes("ask_agent_result"));
 });
