@@ -10,7 +10,12 @@ import { OMEGA_ROLES } from "./evolution-rounds.ts";
 
 export interface BrokeredEvolution {
   propose: (role: OmegaRole, context: string) => Promise<Omit<OmegaProposal, "id" | "role">>;
-  critique: (critic: OmegaRole, proposal: OmegaProposal, context: string) => Promise<Omit<PeerCritique, "proposalId" | "criticRole">>;
+  critique: (
+    critic: OmegaRole,
+    proposal: OmegaProposal,
+    context: string,
+    options?: { signal?: AbortSignal },
+  ) => Promise<Omit<PeerCritique, "proposalId" | "criticRole">>;
   synthesize: (proposals: OmegaProposal[], critiques: PeerCritique[], context: string) => Promise<SynthesisOutput>;
 }
 
@@ -177,7 +182,7 @@ export function createBrokeredEvolution(options: {
   provider: ModelProvider;
   cwd: string;
   /** Test seam: replaces the Omega round-trip. Production leaves this unset. */
-  runAgent?: (role: string, input: string) => Promise<string>;
+  runAgent?: (role: string, input: string, signal?: AbortSignal) => Promise<string>;
   /** Stage routing table. Defaults to DEFAULT_ROUTES (direct NIM for all stages). */
   routes?: RouteSet;
   /** Required when any route uses the litellm backend. */
@@ -352,12 +357,15 @@ export function createBrokeredEvolution(options: {
       critique: createOmega({ agents: critiqueAgents, providers: [critiqueProvider], defaultAgent: `critique-${ids.architect}`, ...bounded }),
       synthesis: createOmega({ agents: synthAgents, providers: [synthProvider], defaultAgent: "synthesis-synth", ...bounded }),
     };
-    return async (role: string, input: string): Promise<string> => {
+    return async (role: string, input: string, signal?: AbortSignal): Promise<string> => {
       const [stage, rest] = role.split(":", 2);
       const agentId = stage === "synthesis" ? "synthesis-synth" : `${stage}-${rest}`;
       const app = apps[stage as keyof typeof apps];
       if (!app) throw new Error(`unknown evolution stage: ${stage}`);
-      const output = await app.run(agentId, input, { maxHandoffs: 0 });
+      // The signal travels through Omega's run into ModelRequest.signal and
+      // down to the provider fetch/broker reservation, so an aborted critique
+      // job actually cancels its HTTP request.
+      const output = await app.run(agentId, input, { maxHandoffs: 0, ...(signal ? { signal } : {}) });
       const content = output.content;
       return typeof content === "string"
         ? content
@@ -365,11 +373,11 @@ export function createBrokeredEvolution(options: {
     };
   })();
 
-  const call = async (stage: "proposal" | "critique" | "synthesis", prompt: string, roleKey?: OmegaRole): Promise<unknown> => {
+  const call = async (stage: "proposal" | "critique" | "synthesis", prompt: string, roleKey?: OmegaRole, signal?: AbortSignal): Promise<unknown> => {
     const key = stage === "synthesis" ? "synthesis" : `${stage}:${ids[roleKey ?? "architect"]}`;
     let text: string;
     try {
-      text = await runAgent(key, prompt);
+      text = await runAgent(key, prompt, signal);
     } catch (error) {
       throw fatal(error);
     }
@@ -394,14 +402,18 @@ export function createBrokeredEvolution(options: {
         return parseProposal(await call("proposal", repair, role), context);
       }
     },
-    critique: async (critic, proposal, context) => {
+    critique: async (critic, proposal, context, options) => {
+      const signal = options?.signal;
       const prompt = `${PEER_REVIEW_BRIEF}\n\nCONTEXT:\n${context}\n\nPROPOSAL (${proposal.role}):\n${JSON.stringify(proposal)}\n\nRespond as JSON: {"weaknesses":string[],"missingConsiderations":string[],"citations":string[],"verdict":"support"|"challenge"|"reject"}`;
       try {
-        return parseCritique(await call("critique", prompt, critic));
+        return parseCritique(await call("critique", prompt, critic, signal));
       } catch (error) {
         if ((error as { fatal?: boolean }).fatal) throw error;
+        // A cancelled or timed-out request is not repaired: retrying a call
+        // whose signal is already aborted would just burn another dispatch.
+        if (signal?.aborted) throw error;
         const repair = `Your previous attempt failed or was invalid: ${(error as Error).message}\n\nOriginal task, in full:\n${prompt}\n\nReply with ONLY the corrected JSON object: {"weaknesses":string[],"missingConsiderations":string[],"citations":string[],"verdict":"support"|"challenge"|"reject"}. No prose.`;
-        return parseCritique(await call("critique", repair, critic));
+        return parseCritique(await call("critique", repair, critic, signal));
       }
     },
     synthesize: async (proposals, critiques, context) => {

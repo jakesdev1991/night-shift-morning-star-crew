@@ -128,14 +128,47 @@ Checks (exit code 0 only if all pass):
 5. Model file presence, size, and SHA-256 matches `LOCAL_MODEL_SHA256`
    (without an expected digest the result is `unverified`, not a pass).
 
+## Live concurrency benchmark (PR4, 2026-12-22, measured)
+
+Runner: `runs/critique-concurrency-bench.ts` against the local Heretic server
+(127.0.0.1:8181, llama.cpp 20ec61b, Q5_K_M, route maxOutputTokens 1024,
+timeoutMs 60000) with 20 independent critique jobs per concurrency level.
+Raw samples: `runs/critique-concurrency-bench-live-2026-12-22.json`.
+
+| Concurrency | Cycle ms | ok/20 | failed | timeouts | max simultaneous HTTP | provider calls | p50 latency ms | p95 latency ms | prompt/comp tokens | broker USD | open reservations |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 52,717 | 7 | 13 | 0 | 1 | 28 | 3,116 | 4,816 | 7,952 / 2,088 | 0 | 0 |
+| 4 | 34,409 | 4 | 16 | 0 | 4 | 28 | 7,756 | 10,722 | 6,856 / 2,700 | 0 | 0 |
+| 5 | 31,958 | 5 | 15 | 0 | 5 | 28 | 9,592 | 13,640 | 7,124 / 2,128 | 0 | 0 |
+| 8 | 39,902 | 7 | 13 | 0 | 8 | 28 | 17,561 | 23,451 | 7,668 / 1,972 | 0 | 0 |
+
+Observations (measured, not estimates):
+
+- Concurrency 5 had the shortest cycle; concurrency 8 was slower than 4 and 5
+  (llama-server reports 4 slots, so extra requests queue). Latency p50/p95
+  rises with concurrency as expected.
+- Zero scheduler timeouts and zero broker failures in every configuration;
+  broker committed USD 0 (zero-priced local route), tokens committed, 0 open
+  reservations after every run.
+- 28 provider calls for 20 jobs = 20 initial critiques + 8 bounded repair
+  attempts. All 13-16 failures per run are **model JSON-contract violations**,
+  not transport or scheduling failures: the Q5_K_M 0.8B model frequently
+  returns `"citations": "s..."` (a string) instead of `string[]`
+  (reproduced directly against the server: 2 of 4 raw probes returned a
+  string), which the strict critique parser correctly rejects. No
+  configuration reached the 20/20 quorum, so `pickBestOperatingPoint`
+  returned no recommendation.
+- Implication for PR5/PR6: the critique contract needs constrained schema
+  generation and/or schema-shape repair guidance before Heretic can meet
+  quorum; the default critique route stays on the primary model.
+
 ## Out of scope here (later PRs)
 
-- PR4: bounded parallel critique scheduling (concurrency 4 default, per-job
-  timeout, AbortSignal cancellation, deterministic ordering, durable
-  checkpoint per completed critique).
 - PR5: structured critique schema, evidence validation and finding
   classification (CONFIRMED/SUPPORTED/HYPOTHESIS/CONTRADICTED/UNVERIFIABLE).
 - PR6: reviewer calibration store and labelled benchmark comparing primary
   alone vs primary+ordinary Qwen3.5-0.8B vs primary+Heretic vs parallel
   Heretic; promotion of Heretic to default only if measured evidence justifies
   it.
+- PR7: role-specific Forge context wired through the PR4 `contextFor`
+  interface (proposal, critique and synthesis).

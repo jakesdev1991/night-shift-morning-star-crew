@@ -9,6 +9,7 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { runTournament, type CandidateEvaluation, type LabCandidate, type LabResult } from "./tournament.ts";
 import { TransactionalCheckpointStore } from "../persistence/transactional.ts";
+import { runBoundedPool, type ScheduledJob } from "./critique-scheduler.ts";
 
 export type OmegaRole = "architect" | "performance" | "reliability" | "simplicity" | "adversarial";
 export const OMEGA_ROLES: readonly OmegaRole[] = ["architect", "performance", "reliability", "simplicity", "adversarial"];
@@ -60,8 +61,20 @@ export interface EvolutionRoundsDeps {
   repoRoot: string;
   /** Minimum successful independent critiques required for each proposal (1–4; default 3). */
   minCritiquesPerProposal?: number;
+  /** Bounded critique job concurrency (default 4). Proposals stay sequential. */
+  critiqueConcurrency?: number;
+  /** Per-critique-job timeout in ms (default 120000). */
+  critiqueTimeoutMs?: number;
+  /** Parent abort signal; cancels queued and running critique jobs. */
+  signal?: AbortSignal;
+  /**
+   * Optional per-role context provider (interface only in PR4; the
+   * role-specific Forge implementation lands in PR7). When absent every role
+   * receives the shared `context` exactly as before.
+   */
+  contextFor?: (stage: "propose" | "critique", role: OmegaRole, proposal?: OmegaProposal) => Promise<string>;
   propose: (role: OmegaRole, context: string) => Promise<Omit<OmegaProposal, "id" | "role">>;
-  critique: (critic: OmegaRole, proposal: OmegaProposal, context: string) => Promise<Omit<PeerCritique, "proposalId" | "criticRole">>;
+  critique: (critic: OmegaRole, proposal: OmegaProposal, context: string, options?: { signal?: AbortSignal }) => Promise<Omit<PeerCritique, "proposalId" | "criticRole">>;
   synthesize: (proposals: OmegaProposal[], critiques: PeerCritique[], context: string) => Promise<SynthesisOutput>;
   evaluate: (candidate: LabCandidate) => Promise<CandidateEvaluation>;
   maxCandidates?: number;
@@ -234,7 +247,10 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
     let lastError: unknown;
     for (let attempt = 1; attempt <= 2; attempt += 1) {
       try {
-        const raw = await deps.propose(role, context);
+        // Per-role context (PR7) when a provider is supplied; otherwise the
+        // shared mission context is used exactly as before.
+        const roleContext = deps.contextFor ? await deps.contextFor("propose", role) : context;
+        const raw = await deps.propose(role, roleContext);
         const proposal = { ...raw, id: `proposal-${role}`, role };
         if (!proposal.declined) {
           // A proposal makes technical claims about repository files; at
@@ -297,33 +313,139 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
   }
 
   // Round 2 — each proposal is critiqued by every other role; citations required.
-  const critiques = state.critiques;
-  // Critiques tolerate individual failure: a lost critic degrades review
-  // coverage, not the whole mission. Failures are logged, never silent.
+  // Critique jobs are independent and run through a bounded parallel pool
+  // (proposals stay sequential). Results are collected in a map keyed by
+  // proposal+critic and the array is rebuilt in deterministic order
+  // (active proposals order × OMEGA_ROLES order) after every completion, so a
+  // resumed run, duplicate prevention and final ordering never depend on
+  // completion timing. Checkpoint writes and audit events are serialized
+  // through one chain.
+  const critiqueConcurrency = deps.critiqueConcurrency ?? 4;
+  if (!Number.isSafeInteger(critiqueConcurrency) || critiqueConcurrency < 1 || critiqueConcurrency > 16) {
+    throw new Error("critiqueConcurrency must be an integer in [1, 16]");
+  }
+  const critiqueTimeoutMs = deps.critiqueTimeoutMs ?? 120_000;
+  if (!Number.isSafeInteger(critiqueTimeoutMs) || critiqueTimeoutMs < 10 || critiqueTimeoutMs > 600_000) {
+    throw new Error("critiqueTimeoutMs must be an integer in [10, 600000]");
+  }
+  let critiques = state.critiques;
+  const proposalRank = new Map(active.map((p, i) => [p.id, i]));
+  const roleRank = new Map(OMEGA_ROLES.map((r, i) => [r, i]));
+  const completedCritiques = new Map<string, PeerCritique>();
+  for (const existing of critiques) completedCritiques.set(`${existing.proposalId}:${existing.criticRole}`, existing);
+  const applyOrderedCritiques = () => {
+    const sorted = [...completedCritiques.values()].sort((a, b) => {
+      const pr = (proposalRank.get(a.proposalId) ?? 999) - (proposalRank.get(b.proposalId) ?? 999);
+      if (pr !== 0) return pr;
+      return (roleRank.get(a.criticRole) ?? 999) - (roleRank.get(b.criticRole) ?? 999);
+    });
+    state.critiques = sorted;
+    critiques = sorted;
+  };
+  applyOrderedCritiques();
+
+  let auditChain: Promise<void> = Promise.resolve();
+  let auditFailure: unknown = null;
+  const enqueueAudit = (fn: () => Promise<void>): Promise<void> => {
+    const step = auditChain.then(async () => {
+      if (auditFailure !== null) throw auditFailure;
+      await fn();
+    });
+    auditChain = step.catch((error) => {
+      if (auditFailure === null) auditFailure = error;
+    });
+    return step;
+  };
+
+  interface CritiqueJobValue {
+    proposalId: string;
+    critic: OmegaRole;
+    critique: PeerCritique;
+    kept: string[];
+    dropped: string[];
+  }
+  const jobs: Array<ScheduledJob<CritiqueJobValue>> = [];
   for (const proposal of active) {
     for (const critic of OMEGA_ROLES) {
       if (critic === proposal.role) continue;
+      const key = `${proposal.id}:${critic}`;
       // A resumed run skips critiques already durable in the checkpoint.
-      if (critiques.some((c) => c.proposalId === proposal.id && c.criticRole === critic)) continue;
-      try {
-        const raw = await deps.critique(critic, proposal, context);
-        const critique: PeerCritique = { ...raw, proposalId: proposal.id, criticRole: critic };
-        const { kept, dropped } = partitionCitations(critique.citations, repoRoot);
-        critiques.push(critique);
-        await persist(`critique-${proposal.id}-${critic}`);
-        await emit("evolution.critique", { proposalId: proposal.id, critic, verdict: raw.verdict, citations: kept });
-        if (dropped.length) {
-          await emit("evolution.citation_dropped", { proposalId: proposal.id, critic, dropped });
+      if (completedCritiques.has(key)) continue;
+      jobs.push({
+        id: key,
+        run: async (signal) => {
+          const critiqueContext = deps.contextFor ? await deps.contextFor("critique", critic, proposal) : context;
+          const raw = await deps.critique(critic, proposal, critiqueContext, { signal });
+          const critique: PeerCritique = { ...raw, proposalId: proposal.id, criticRole: critic };
+          const { kept, dropped } = partitionCitations(critique.citations, repoRoot);
+          return { proposalId: proposal.id, critic, critique, kept, dropped };
+        },
+      });
+    }
+  }
+
+  if (jobs.length > 0) {
+    const isFatal = (error: unknown): boolean => {
+      const message = error instanceof Error ? error.message : String(error);
+      return FATAL_ERROR_RE.test(message) || (typeof error === "object" && error !== null && (error as { fatal?: boolean }).fatal === true);
+    };
+    const pool = await runBoundedPool(jobs, {
+      concurrency: critiqueConcurrency,
+      timeoutMs: critiqueTimeoutMs,
+      signal: deps.signal,
+      isFatal,
+      onOutcome: async (outcome) => {
+        if (outcome.status === "ok" && outcome.value) {
+          const value = outcome.value;
+          await enqueueAudit(async () => {
+            completedCritiques.set(`${value.proposalId}:${value.critic}`, value.critique);
+            applyOrderedCritiques();
+            await persist(`critique-${value.proposalId}-${value.critic}`);
+            await emit("evolution.critique", {
+              proposalId: value.proposalId,
+              critic: value.critic,
+              verdict: value.critique.verdict,
+              citations: value.kept,
+              durationMs: outcome.durationMs,
+            });
+            if (value.dropped.length) {
+              await emit("evolution.citation_dropped", { proposalId: value.proposalId, critic: value.critic, dropped: value.dropped });
+            }
+          });
+          return;
         }
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        // Broker hard stops, budget exhaustion and kill-switch refusals are
-        // not a "failed critic": stop the mission instead of burning every
-        // remaining critic call against a dead budget.
-        const fatal = FATAL_ERROR_RE.test(message) || (typeof error === "object" && error !== null && (error as { fatal?: boolean }).fatal === true);
-        if (fatal) throw error;
-        await emit("evolution.critique_failed", { proposalId: proposal.id, critic, error: message });
-      }
+        // Failures are recorded as unavailable, never turned into critiques
+        // and never counted toward quorum. Skipped jobs ran no provider call.
+        const key = outcome.id;
+        const split = key.indexOf(":");
+        const proposalId = split > 0 ? key.slice(0, split) : key;
+        const critic = (split > 0 ? key.slice(split + 1) : "unknown") as OmegaRole;
+        await enqueueAudit(async () => {
+          if (outcome.status === "skipped") {
+            await emit("evolution.critique_skipped", { proposalId, critic, reason: outcome.error ?? "not scheduled" });
+            return;
+          }
+          await emit("evolution.critique_failed", {
+            proposalId,
+            critic,
+            error: outcome.error ?? outcome.status,
+            outcome: outcome.status,
+            durationMs: outcome.durationMs,
+          });
+          if (outcome.status === "timeout") {
+            await emit("evolution.critique_timeout", { proposalId, critic, timeoutMs: critiqueTimeoutMs, durationMs: outcome.durationMs });
+          }
+        });
+      },
+    });
+    await auditChain;
+    if (auditFailure !== null) throw auditFailure;
+    if (pool.fatalError !== null) {
+      await emit("evolution.critique_fatal", { error: pool.fatalError instanceof Error ? pool.fatalError.message : String(pool.fatalError) });
+      throw pool.fatalError;
+    }
+    if (pool.aborted && deps.signal?.aborted) {
+      throw new Error("evolution aborted: critique stage cancelled by signal");
     }
   }
   const coverageProblems = active.flatMap((proposal) => {
