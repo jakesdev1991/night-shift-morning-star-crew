@@ -6,6 +6,7 @@ import type { CodeIntelligence } from "../intelligence/index-manager.ts";
 import { buildContext } from "../intelligence/context-builder.ts";
 import type { RunLog } from "../evidence/run-log.ts";
 import { runOmegaEvolution, type EvolutionRoundsDeps, type EvolutionRoundsResult } from "./evolution-rounds.ts";
+import type { Forge } from "../forge/forge.ts";
 
 export interface MissionRun { context: Array<{ record: MemoryRecord; similarity: number }>; tournament: LabResult; decision: DeciderChoice | null; evolution?: EvolutionRoundsResult }
 
@@ -71,6 +72,8 @@ export async function runEvolutionMission(options: {
   maxCandidates: number; contextLimit?: number; decider?: Pick<HostedDecider, "choose">; signal?: AbortSignal;
   /** When provided, bounded symbol-aware context is prepended as a synthetic recall record. */
   intelligence?: CodeIntelligence;
+  /** When provided, a Morningstar CIE verified context package is prepended first. */
+  forge?: Pick<Forge, "investigate">;
   repoRoot?: string;
   /** When provided, native evolution checkpoints each stage so a killed run resumes. */
   checkpointDir?: string;
@@ -109,6 +112,38 @@ export async function runEvolutionMission(options: {
 
   async function runMission(): Promise<MissionRun> {
   const context = await options.memory.recall(`${options.mission.kind}: ${options.mission.goal}`, options.contextLimit ?? 5, options.signal);
+
+  if (options.forge) {
+    // Morningstar CIE context: verified source slices with provenance hashes,
+    // dependency relations and explicit unknowns. Stale evidence never enters.
+    const pkg = await options.forge.investigate.retrieveContext(options.mission.goal, 16_000, options.signal);
+    const verified = pkg.slices.filter((s) => s.status === "VERIFIED").length;
+    context.unshift({
+      record: {
+        id: "forge:context",
+        text: pkg.text,
+        vector: [1],
+        metadata: {
+          kind: "forge-context",
+          generation: String(pkg.generation ?? "none"),
+          slices: String(pkg.slices.length),
+          verified: String(verified),
+          unknowns: String(pkg.unknowns.length),
+        },
+      },
+      similarity: 1,
+    });
+    await options.runLog?.append("mission.context.forge", {
+      generation: pkg.generation,
+      commit: pkg.commit,
+      slices: pkg.slices.length,
+      verified,
+      stale: pkg.slices.filter((s) => s.status === "STALE").length,
+      unknowns: pkg.unknowns.length,
+      truncated: pkg.truncated,
+      methods: pkg.methods,
+    });
+  }
 
   if (options.intelligence && options.repoRoot) {
     const symbols = goalSymbols(options.mission.goal, options.intelligence.index);

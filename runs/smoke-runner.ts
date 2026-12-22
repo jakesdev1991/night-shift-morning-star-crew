@@ -6,6 +6,7 @@ import { RunLog, verifyRunLog } from "../src/evidence/run-log.ts";
 import { loadRoutes } from "../src/routing/model-routing.ts";
 import { morningReportFromRunLog } from "../src/reporting/run-report.ts";
 import { buildCodeIntelligence } from "../src/intelligence/index-manager.ts";
+import { Forge } from "../src/forge/forge.ts";
 import { writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -32,6 +33,11 @@ try {
   // (proven live 2026-12-22). The goal itself is prepended by
   // runEvolutionMission; intelligence adds bounded symbol slices.
   const intelligence = await buildCodeIntelligence(process.cwd());
+  // Morningstar CIE: persistent codebase index (lexical; embedding is a
+  // separate operator decision) supplying verified source context slices.
+  const forge = Forge.open(process.cwd());
+  const index = await forge.index({ commit: baseCommit });
+  await runLog.append("smoke.forge", { summary: `forge index generation ${index.generation}`, commit: index.commit, files: index.files, symbols: index.symbols, chunks: index.chunks, languages: Object.keys(index.atlas.languages).length });
   const evolution = createBrokeredEvolution({
     broker,
     provider: createGatewayProvider(),
@@ -46,6 +52,7 @@ try {
     evaluate: async () => ({ gates: [{ name: "tests", state: "unknown" }, { name: "sonar", state: "unknown" }, { name: "review", state: "unknown" }], changedPaths: [], scores: { maintainability: 0, simplicity: 0, impact: 0 } }),
     maxCandidates: 4,
     intelligence,
+    forge,
     repoRoot: process.cwd(),
     checkpointDir: process.env.NIGHT_SHIFT_CHECKPOINT_DIR,
     runLog,
@@ -53,6 +60,7 @@ try {
     settle: () => broker.drain(30_000),
   });
   outcome = result.tournament.status;
+  forge.close();
   await runLog.append("smoke.complete", { summary: "tournament " + outcome + ", winner " + String(result.tournament.winnerId), proposals: result.evolution?.proposals.length, critiques: result.evolution?.critiques.length });
 } catch (error) {
   outcome = "failed";
