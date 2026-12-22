@@ -19,6 +19,8 @@ import { runEvolutionMission } from "../src/lab/mission.ts";
 import { RunLog, verifyRunLog } from "../src/evidence/run-log.ts";
 import { morningReportFromRunLog } from "../src/reporting/run-report.ts";
 import { buildCodeIntelligence } from "../src/intelligence/index-manager.ts";
+import { Forge } from "../src/forge/forge.ts";
+import { createForgeRetrieval, describeForgeRetrieval } from "../src/forge/retrieval-wiring.ts";
 import { loadRoutes } from "../src/routing/model-routing.ts";
 
 const sh = promisify(execFile);
@@ -77,6 +79,16 @@ async function localRecall() {
 // is prepended by runEvolutionMission itself.
 const intelligence = await buildCodeIntelligence(process.cwd());
 
+// Built once: Morningstar CIE index + brokered retrieval wiring. Embedding
+// the whole repository is opt-in (NIGHT_SHIFT_FORGE_EMBED=1) because each
+// chunk costs one broker reservation; default is a lexical index.
+const retrieval = createForgeRetrieval({ broker });
+const forge = Forge.open(process.cwd(), { ...retrieval.forgeOptions });
+const embedOnIndex = process.env.NIGHT_SHIFT_FORGE_EMBED === "1";
+const forgeIndex = await forge.index({ commit: baseCommit, embed: embedOnIndex ? undefined : false });
+await runLog.append("forge.retrieval", { summary: describeForgeRetrieval(retrieval.status), embeddings: retrieval.status.embeddings, rerank: retrieval.status.rerank });
+await runLog.append("forge.index", { generation: forgeIndex.generation, commit: forgeIndex.commit, files: forgeIndex.files, symbols: forgeIndex.symbols, chunks: forgeIndex.chunks, embeddedModel: forgeIndex.embeddedModel, embeddedChunks: forge.store.stats()?.embeddedChunks ?? 0 });
+
 await runLog.append("run.start", {
   summary: "unattended run, Omega evolution only, no Tirion",
   hours, model: process.env.OMEGA_MODEL, baseCommit,
@@ -130,6 +142,7 @@ while (Date.now() < deadline) {
       plan: async () => { throw new Error("planner path is not used in native mode"); },
       maxCandidates: 4,
       intelligence,
+      forge,
       repoRoot: process.cwd(),
       checkpointDir: process.env.NIGHT_SHIFT_CHECKPOINT_DIR
         ? join(process.env.NIGHT_SHIFT_CHECKPOINT_DIR, `cycle-${cycle}`)
@@ -148,6 +161,9 @@ while (Date.now() < deadline) {
   const remain = deadline - Date.now();
   if (remain > 0) await new Promise((r) => setTimeout(r, Math.min(remain, backoffMs)));
 }
+
+await runLog.append("forge.retrieval.usage", { ...retrieval.counters() });
+forge.close();
 
 // Finalization barrier: no reservations may remain open before the report is written.
 const drain = await broker.drain(60_000);

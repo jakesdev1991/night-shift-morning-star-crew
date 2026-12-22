@@ -30,6 +30,8 @@ export interface ContextPackage {
   truncated: boolean;
   totalChars: number;
   methods: string[];
+  /** Honest retrieval availability: methods that contributed vs. skipped/failed paths. */
+  retrieval: { methods: string[]; failures: string[]; embedModel: string | null };
 }
 
 export interface ComposeOptions {
@@ -38,6 +40,8 @@ export interface ComposeOptions {
   store?: CodebaseStore;
   maxChars?: number;
   embedQuery?: (query: string, signal?: AbortSignal) => Promise<number[]>;
+  /** Identity of the embedding model behind embedQuery and stored vectors. */
+  embedModel?: string;
   rerank?: (query: string, documents: Array<{ text: string; file: string }>) => Promise<number[]>;
   signal?: AbortSignal;
 }
@@ -72,6 +76,7 @@ export async function composeContext(options: ComposeOptions): Promise<ContextPa
   const parts: string[] = [];
   let total = 0;
   let truncated = false;
+  let retrievalInfo: ContextPackage["retrieval"] = { methods: [], failures: [], embedModel: null };
   const covered = new Set<string>();
   const files = goalFiles(options.task);
   const tokens = goalTokens(options.task);
@@ -164,9 +169,12 @@ export async function composeContext(options: ComposeOptions): Promise<ContextPa
         query: options.task,
         limit: 8,
         embedQuery: options.embedQuery,
+        embedModel: options.embedModel,
         rerank: options.rerank,
         signal: options.signal,
       });
+      retrievalInfo = { methods: retrieval.methods, failures: retrieval.failures, embedModel: retrieval.embedModel };
+      for (const failure of retrieval.failures) unknowns.push(`retrieval: ${failure}`);
       let added = 0;
       for (const hit of retrieval.hits) {
         if (truncated) break;
@@ -183,9 +191,12 @@ export async function composeContext(options: ComposeOptions): Promise<ContextPa
         if (addSlice(source.file, source.startLine, source.endLine, source.text, source.contentHash, "VERIFIED", `retrieval:${hit.methods.join("+")}`)) added += 1;
       }
       methods.push(...retrieval.methods.filter((m) => !methods.includes(m)));
+      if (retrieval.failures.length && !methods.includes("retrieval_degraded")) methods.push("retrieval_degraded");
       if (!added && !retrieval.hits.length) unknowns.push("hybrid retrieval returned no hits for the task text");
     } catch (error) {
-      unknowns.push(`retrieval unavailable: ${error instanceof Error ? error.message : String(error)}`);
+      const reason = error instanceof Error ? error.message : String(error);
+      retrievalInfo = { methods: [], failures: [`retrieval unavailable: ${reason}`], embedModel: null };
+      unknowns.push(`retrieval unavailable: ${reason}`);
     }
   } else if (!store) {
     unknowns.push("no codebase index supplied: context is limited to explicit goal files");
@@ -227,5 +238,6 @@ export async function composeContext(options: ComposeOptions): Promise<ContextPa
     truncated,
     totalChars: total,
     methods: [...new Set(methods)],
+    retrieval: retrievalInfo,
   };
 }

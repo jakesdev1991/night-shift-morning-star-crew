@@ -161,13 +161,13 @@ test("indexer: incremental generations, vector reuse, deletions, stale detection
     return texts.map((text) => [text.includes("quuxmagic") ? 1 : 0, text.includes("broker") ? 1 : 0]);
   };
   const store = CodebaseStore.openInMemory();
-  const first = await indexRepository({ root, store, commit: "c1", embed });
+  const first = await indexRepository({ root, store, commit: "c1", embed, embedModel: "test-embed-v1" });
   assert.equal(first.embedded, first.chunks);
   assert.ok(embedCalls > 0);
 
   const oldHash = store.symbolsInFile("src/budget.ts").find((s) => s.name === "drainBudget")!.contentHash;
   // Unchanged re-index does nothing: no reparse, no re-embed, same generation.
-  const same = await indexRepository({ root, store, commit: "c1", embed });
+  const same = await indexRepository({ root, store, commit: "c1", embed, embedModel: "test-embed-v1" });
   assert.equal(same.generation, first.generation);
   assert.deepEqual(same.changed, []);
   assert.equal(same.embedded, 0);
@@ -176,7 +176,7 @@ test("indexer: incremental generations, vector reuse, deletions, stale detection
   embedCalls = 0;
   await writeFile(join(root, "src/budget.ts"), `${await readFile(join(root, "src/budget.ts"), "utf8")}\nexport function extraBudget(): number { return 2; }\n`, "utf8");
   await rm(join(root, "src/engine.c"));
-  const next = await indexRepository({ root, store, commit: "c2", embed });
+  const next = await indexRepository({ root, store, commit: "c2", embed, embedModel: "test-embed-v1" });
   assert.equal(next.generation, first.generation + 1);
   assert.deepEqual(next.changed, ["src/budget.ts"]);
   assert.deepEqual(next.removed, ["src/engine.c"]);
@@ -206,7 +206,7 @@ test("retrieval: FTS + symbol + vector fusion and optional rerank", async (t) =>
   const embed = async (texts: string[]): Promise<number[][]> => texts.map((text) => [text.includes("quuxmagic") ? 1 : 0, text.includes("budget") ? 1 : 0]);
   const embedQuery = async (query: string): Promise<number[]> => [query.includes("conceptual-nebula") ? 1 : 0, query.includes("budget") ? 1 : 0];
   const store = CodebaseStore.openInMemory();
-  await indexRepository({ root, store, commit: "c1", embed });
+  await indexRepository({ root, store, commit: "c1", embed, embedModel: "test-embed-v1" });
 
   const lexical = await hybridRetrieve(store, { query: "budget reservation dispatch" });
   assert.ok(lexical.hits.length > 0);
@@ -218,7 +218,7 @@ test("retrieval: FTS + symbol + vector fusion and optional rerank", async (t) =>
   assert.equal(symbol.hits[0].file, "src/broker.ts");
 
   // Vector list: a query with no lexical overlap still finds the embedded chunk.
-  const semantic = await hybridRetrieve(store, { query: "conceptual-nebula", embedQuery });
+  const semantic = await hybridRetrieve(store, { query: "conceptual-nebula", embedQuery, embedModel: "test-embed-v1" });
   assert.ok(semantic.methods.includes("vector"), "vector list used");
   assert.ok(semantic.hits.some((h) => h.file === "docs/notes.md"), "semantic hit found without lexical overlap");
 

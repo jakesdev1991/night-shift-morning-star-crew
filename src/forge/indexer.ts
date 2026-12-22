@@ -23,6 +23,12 @@ export interface IndexOptions {
   commit?: string;
   /** Optional embedder for new chunks. Without it the index is lexical-only. */
   embed?: (texts: string[], signal?: AbortSignal) => Promise<number[][]>;
+  /**
+   * Embedding model identity for `embed`. Required whenever `embed` is
+   * supplied: vectors are cached by content hash AND model identity, so an
+   * unidentified vector is never stored or reused.
+   */
+  embedModel?: string;
   maxFiles?: number;
   maxBytesPerFile?: number;
   signal?: AbortSignal;
@@ -41,6 +47,10 @@ export interface IndexResult {
   unchanged: number;
   embedded: number;
   reused: number;
+  /** Embedding model used to write vectors in this call (null = lexical-only call). */
+  embedModel: string | null;
+  /** Embedding model recorded for the resulting generation (null = no vectors). */
+  embeddedModel: string | null;
   skipped: Record<string, number>;
   atlas: RepositoryAtlas;
 }
@@ -164,21 +174,29 @@ const EMBED_BATCH = 32;
 export async function indexRepository(options: IndexOptions): Promise<IndexResult> {
   const { root, store } = options;
   options.signal?.throwIfAborted();
+  if (options.embed && !options.embedModel?.trim()) {
+    throw new Error("indexRepository: embedModel is required when embed is supplied (vectors are cached by content hash and model identity)");
+  }
+  const embeddingModel = options.embed ? options.embedModel!.trim() : null;
   const commit = options.commit ?? await gitHead(root);
   const collected = await collectRepositoryFiles(root, { maxFiles: options.maxFiles, maxBytesPerFile: options.maxBytesPerFile });
   const atlas = buildAtlas(root, commit, collected);
   const current = store.current();
   const previous = current ? store.fileHashes(current.generation) : new Map<string, string>();
+  const previousModel = store.embeddedModel();
 
   const present = new Map(collected.files.map((f) => [f.path, f.sha256]));
+  // A different embedding model invalidates every stored vector: re-embed the
+  // whole repository rather than mixing vector spaces from two models.
+  const modelChanged = embeddingModel !== null && previousModel !== embeddingModel;
   const changed: string[] = [];
   const removed: string[] = [];
   for (const [path, hash] of present) {
-    if (options.force || previous.get(path) !== hash) changed.push(path);
+    if (options.force || modelChanged || previous.get(path) !== hash) changed.push(path);
   }
   for (const path of previous.keys()) if (!present.has(path)) removed.push(path);
   const unchanged = collected.files.length - changed.length;
-  if (current && changed.length === 0 && removed.length === 0 && current.commit === commit && !options.force) {
+  if (current && changed.length === 0 && removed.length === 0 && current.commit === commit && !options.force && !modelChanged) {
     return {
       generation: current.generation,
       commit,
@@ -190,10 +208,13 @@ export async function indexRepository(options: IndexOptions): Promise<IndexResul
       unchanged,
       embedded: 0,
       reused: 0,
+      embedModel: null,
+      embeddedModel: store.embeddedModel(),
       skipped: collected.skipped,
       atlas,
     };
   }
+  if (modelChanged) changed.sort((a, b) => a.localeCompare(b));
 
   const knownFiles = new Set(present.keys());
   const changedSet = new Set(changed);
@@ -202,7 +223,7 @@ export async function indexRepository(options: IndexOptions): Promise<IndexResul
   const chunks: StoredChunk[] = [];
   const edges: StoredEdge[] = [];
   const pendingEmbedding: StoredChunk[] = [];
-  const oldVectors = current ? store.vectorsByHash(current.generation) : new Map<string, Float32Array>();
+  const oldVectors = current && embeddingModel ? store.vectorsByHash(current.generation, embeddingModel) : new Map<string, Float32Array>();
   let reused = 0;
   let embedded = 0;
 
@@ -225,6 +246,7 @@ export async function indexRepository(options: IndexOptions): Promise<IndexResul
       const previousVector = oldVectors.get(chunk.contentHash);
       if (previousVector) {
         chunk.vector = previousVector;
+        chunk.embedModel = embeddingModel;
         reused += 1;
       } else if (options.embed) {
         pendingEmbedding.push(chunk);
@@ -249,11 +271,15 @@ export async function indexRepository(options: IndexOptions): Promise<IndexResul
           throw new Error("embedder returned an invalid vector");
         }
         chunk.vector = Float32Array.from(vector);
+        chunk.embedModel = embeddingModel;
         embedded += 1;
       }
     }
   }
 
+  // A lexical-only refresh of an already-embedded generation keeps the prior
+  // model identity for carried rows (changed files simply have no vector yet).
+  const carryModel = embeddingModel ?? previousModel;
   const generation = store.publish({
     commit,
     files: fileRows,
@@ -262,6 +288,7 @@ export async function indexRepository(options: IndexOptions): Promise<IndexResul
     edges,
     changedPaths: changed,
     removedPaths: removed,
+    embedModel: carryModel,
   });
   const stats = store.stats()!;
   return {
@@ -275,6 +302,8 @@ export async function indexRepository(options: IndexOptions): Promise<IndexResul
     unchanged,
     embedded,
     reused,
+    embedModel: embeddingModel,
+    embeddedModel: stats.embeddedModel,
     skipped: collected.skipped,
     atlas,
   };

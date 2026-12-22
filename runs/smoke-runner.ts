@@ -7,6 +7,7 @@ import { loadRoutes } from "../src/routing/model-routing.ts";
 import { morningReportFromRunLog } from "../src/reporting/run-report.ts";
 import { buildCodeIntelligence } from "../src/intelligence/index-manager.ts";
 import { Forge } from "../src/forge/forge.ts";
+import { createForgeRetrieval, describeForgeRetrieval } from "../src/forge/retrieval-wiring.ts";
 import { writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -33,11 +34,16 @@ try {
   // (proven live 2026-12-22). The goal itself is prepended by
   // runEvolutionMission; intelligence adds bounded symbol slices.
   const intelligence = await buildCodeIntelligence(process.cwd());
-  // Morningstar CIE: persistent codebase index (lexical; embedding is a
-  // separate operator decision) supplying verified source context slices.
-  const forge = Forge.open(process.cwd());
-  const index = await forge.index({ commit: baseCommit });
-  await runLog.append("smoke.forge", { summary: `forge index generation ${index.generation}`, commit: index.commit, files: index.files, symbols: index.symbols, chunks: index.chunks, languages: Object.keys(index.atlas.languages).length });
+  // Morningstar CIE: persistent codebase index plus the brokered NVIDIA
+  // retrieval wiring (optional; honest lexical-only status when keys are
+  // absent). Embedding every chunk costs one broker reservation per chunk,
+  // so indexing embeds only on explicit opt-in (NIGHT_SHIFT_FORGE_EMBED=1).
+  const retrieval = createForgeRetrieval({ broker });
+  await runLog.append("forge.retrieval", { summary: describeForgeRetrieval(retrieval.status), embeddings: retrieval.status.embeddings, rerank: retrieval.status.rerank });
+  const forge = Forge.open(process.cwd(), { ...retrieval.forgeOptions });
+  const embedOnIndex = process.env.NIGHT_SHIFT_FORGE_EMBED === "1";
+  const index = await forge.index({ commit: baseCommit, embed: embedOnIndex ? undefined : false });
+  await runLog.append("smoke.forge", { summary: `forge index generation ${index.generation}`, commit: index.commit, files: index.files, symbols: index.symbols, chunks: index.chunks, languages: Object.keys(index.atlas.languages).length, embeddedModel: index.embeddedModel, embeddedChunks: forge.store.stats()?.embeddedChunks ?? 0 });
   const evolution = createBrokeredEvolution({
     broker,
     provider: createGatewayProvider(),
@@ -60,6 +66,7 @@ try {
     settle: () => broker.drain(30_000),
   });
   outcome = result.tournament.status;
+  await runLog.append("forge.retrieval.usage", { ...retrieval.counters() });
   forge.close();
   await runLog.append("smoke.complete", { summary: "tournament " + outcome + ", winner " + String(result.tournament.winnerId), proposals: result.evolution?.proposals.length, critiques: result.evolution?.critiques.length });
 } catch (error) {
