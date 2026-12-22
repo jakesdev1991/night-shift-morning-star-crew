@@ -256,7 +256,10 @@ test("native mission with a checkpoint directory resumes after a fatal abort", a
 
 test("a fatal broker stop during critique aborts instead of burning the remaining critics", async () => {
   let critiqueCalls = 0;
+  // Sequential critique scheduling (concurrency 1) keeps this deterministic:
+  // once the second critic hits a broker hard stop, critics 3+ never start.
   const run = makeRun({
+    critiqueConcurrency: 1,
     critique: async () => {
       critiqueCalls += 1;
       if (critiqueCalls === 2) throw new Error("broker hard stop: budget exhausted");

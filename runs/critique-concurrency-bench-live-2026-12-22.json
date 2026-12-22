@@ -1,0 +1,851 @@
+{
+  "stamp": "2026-12-22T20-01-12-758Z",
+  "routesCritique": {
+    "backend": "local",
+    "model": "qwen3.5-0.8b-unloop-heretic-q5_k_m",
+    "maxOutputTokens": 1024,
+    "local": {
+      "baseUrl": "http://127.0.0.1:8181/v1",
+      "timeoutMs": 60000,
+      "jsonMode": true
+    }
+  },
+  "summaries": [
+    {
+      "concurrency": 1,
+      "totalJobs": 20,
+      "ok": 7,
+      "failed": 13,
+      "timeouts": 0,
+      "aborted": 0,
+      "skipped": 0,
+      "quorumComplete": false,
+      "quorumTarget": 20,
+      "cycleDurationMs": 52717,
+      "maxSimultaneousRequests": 1,
+      "providerCalls": 28,
+      "latencyMs": {
+        "p50": 3116,
+        "p95": 4816,
+        "max": 5850,
+        "mean": 2635.7
+      },
+      "queueMs": {
+        "p50": 1479,
+        "p95": 2852,
+        "max": 3710,
+        "mean": 1238.35
+      },
+      "tokens": {
+        "prompt": 7952,
+        "completion": 2088,
+        "total": 10040,
+        "callsWithUsage": 20
+      }
+    },
+    {
+      "concurrency": 4,
+      "totalJobs": 20,
+      "ok": 4,
+      "failed": 16,
+      "timeouts": 0,
+      "aborted": 0,
+      "skipped": 0,
+      "quorumComplete": false,
+      "quorumTarget": 20,
+      "cycleDurationMs": 34409,
+      "maxSimultaneousRequests": 4,
+      "providerCalls": 28,
+      "latencyMs": {
+        "p50": 7756,
+        "p95": 10722,
+        "max": 10970,
+        "mean": 6439
+      },
+      "queueMs": {
+        "p50": 1050,
+        "p95": 6169,
+        "max": 6779,
+        "mean": 2934.7
+      },
+      "tokens": {
+        "prompt": 6856,
+        "completion": 2700,
+        "total": 9556,
+        "callsWithUsage": 20
+      }
+    },
+    {
+      "concurrency": 5,
+      "totalJobs": 20,
+      "ok": 5,
+      "failed": 15,
+      "timeouts": 0,
+      "aborted": 0,
+      "skipped": 0,
+      "quorumComplete": false,
+      "quorumTarget": 20,
+      "cycleDurationMs": 31958,
+      "maxSimultaneousRequests": 5,
+      "providerCalls": 28,
+      "latencyMs": {
+        "p50": 9592,
+        "p95": 13640,
+        "max": 14626,
+        "mean": 7694.9
+      },
+      "queueMs": {
+        "p50": 5022,
+        "p95": 8812,
+        "max": 8872,
+        "mean": 3875.6
+      },
+      "tokens": {
+        "prompt": 7124,
+        "completion": 2128,
+        "total": 9252,
+        "callsWithUsage": 20
+      }
+    },
+    {
+      "concurrency": 8,
+      "totalJobs": 20,
+      "ok": 7,
+      "failed": 13,
+      "timeouts": 0,
+      "aborted": 0,
+      "skipped": 0,
+      "quorumComplete": false,
+      "quorumTarget": 20,
+      "cycleDurationMs": 39902,
+      "maxSimultaneousRequests": 8,
+      "providerCalls": 28,
+      "latencyMs": {
+        "p50": 17561,
+        "p95": 23451,
+        "max": 39840,
+        "mean": 14937.95
+      },
+      "queueMs": {
+        "p50": 9178,
+        "p95": 13207,
+        "max": 31034,
+        "mean": 7543.55
+      },
+      "tokens": {
+        "prompt": 7668,
+        "completion": 1972,
+        "total": 9640,
+        "callsWithUsage": 20
+      }
+    }
+  ],
+  "samplesByConcurrency": {
+    "1": [
+      {
+        "jobId": "proposal-architect:performance",
+        "status": "ok",
+        "durationMs": 4816,
+        "queueMs": 2852,
+        "promptTokens": 396,
+        "completionTokens": 118
+      },
+      {
+        "jobId": "proposal-architect:reliability",
+        "status": "ok",
+        "durationMs": 3312,
+        "queueMs": 1675,
+        "promptTokens": 396,
+        "completionTokens": 101
+      },
+      {
+        "jobId": "proposal-architect:simplicity",
+        "status": "ok",
+        "durationMs": 2039,
+        "queueMs": 434,
+        "promptTokens": 398,
+        "completionTokens": 99
+      },
+      {
+        "jobId": "proposal-architect:adversarial",
+        "status": "failed",
+        "durationMs": 3098,
+        "queueMs": 1139,
+        "promptTokens": 402,
+        "completionTokens": 95,
+        "error": "invalid citations: expected string[]"
+      },
+      {
+        "jobId": "proposal-performance:architect",
+        "status": "failed",
+        "durationMs": 4366,
+        "queueMs": 2226,
+        "promptTokens": 396,
+        "completionTokens": 109,
+        "error": "invalid citations: expected string[]"
+      },
+      {
+        "jobId": "proposal-performance:reliability",
+        "status": "failed",
+        "durationMs": 3116,
+        "queueMs": 1479,
+        "promptTokens": 396,
+        "completionTokens": 101,
+        "error": "invalid citations: expected string[]"
+      },
+      {
+        "jobId": "proposal-performance:simplicity",
+        "status": "ok",
+        "durationMs": 1711,
+        "queueMs": 106,
+        "promptTokens": 398,
+        "completionTokens": 99
+      },
+      {
+        "jobId": "proposal-performance:adversarial",
+        "status": "failed",
+        "durationMs": 3615,
+        "queueMs": 1656,
+        "promptTokens": 402,
+        "completionTokens": 95,
+        "error": "invalid citations: expected string[]"
+      },
+      {
+        "jobId": "proposal-reliability:architect",
+        "status": "ok",
+        "durationMs": 5850,
+        "queueMs": 3710,
+        "promptTokens": 396,
+        "completionTokens": 109
+      },
+      {
+        "jobId": "proposal-reliability:performance",
+        "status": "failed",
+        "durationMs": 2449,
+        "queueMs": 485,
+        "promptTokens": 396,
+        "completionTokens": 118,
+        "error": "invalid citations: expected string[]"
+      },
+      {
+        "jobId": "proposal-reliability:simplicity",
+        "status": "ok",
+        "durationMs": 3308,
+        "queueMs": 1703,
+        "promptTokens": 398,
+        "completionTokens": 99
+      },
+      {
+        "jobId": "proposal-reliability:adversarial",
+        "status": "failed",
+        "durationMs": 3788,
+        "queueMs": 1829,
+        "promptTokens": 402,
+        "completionTokens": 95,
+        "error": "invalid citations: expected string[]"
+      },
+      {
+        "jobId": "proposal-simplicity:architect",
+        "status": "failed",
+        "durationMs": 3802,
+        "queueMs": 1662,
+        "promptTokens": 396,
+        "completionTokens": 109,
+        "error": "invalid citations: expected string[]"
+      },
+      {
+        "jobId": "proposal-simplicity:performance",
+        "status": "ok",
+        "durationMs": 3840,
+        "queueMs": 1876,
+        "promptTokens": 396,
+        "completionTokens": 118
+      },
+      {
+        "jobId": "proposal-simplicity:reliability",
+        "status": "failed",
+        "durationMs": 3572,
+        "queueMs": 1935,
+        "promptTokens": 396,
+        "completionTokens": 101,
+        "error": "invalid citations: expected string[]"
+      },
+      {
+        "jobId": "proposal-simplicity:adversarial",
+        "status": "failed",
+        "durationMs": 13,
+        "queueMs": 0,
+        "promptTokens": 402,
+        "completionTokens": 95,
+        "error": "dispatch cap exceeded: stage critique already used 28/28 dispatches; refusing further provider calls for this stage"
+      },
+      {
+        "jobId": "proposal-adversarial:architect",
+        "status": "failed",
+        "durationMs": 6,
+        "queueMs": 0,
+        "promptTokens": 396,
+        "completionTokens": 109,
+        "error": "dispatch cap exceeded: stage critique already used 28/28 dispatches; refusing further provider calls for this stage"
+      },
+      {
+        "jobId": "proposal-adversarial:performance",
+        "status": "failed",
+        "durationMs": 4,
+        "queueMs": 0,
+        "promptTokens": 396,
+        "completionTokens": 118,
+        "error": "dispatch cap exceeded: stage critique already used 28/28 dispatches; refusing further provider calls for this stage"
+      },
+      {
+        "jobId": "proposal-adversarial:reliability",
+        "status": "failed",
+        "durationMs": 5,
+        "queueMs": 0,
+        "promptTokens": 396,
+        "completionTokens": 101,
+        "error": "dispatch cap exceeded: stage critique already used 28/28 dispatches; refusing further provider calls for this stage"
+      },
+      {
+        "jobId": "proposal-adversarial:simplicity",
+        "status": "failed",
+        "durationMs": 4,
+        "queueMs": 0,
+        "promptTokens": 398,
+        "completionTokens": 99,
+        "error": "dispatch cap exceeded: stage critique already used 28/28 dispatches; refusing further provider calls for this stage"
+      }
+    ],
+    "4": [
+      {
+        "jobId": "proposal-architect:performance",
+        "status": "ok",
+        "durationMs": 6475,
+        "queueMs": 0,
+        "promptTokens": 329,
+        "completionTokens": 276
+      },
+      {
+        "jobId": "proposal-architect:reliability",
+        "status": "failed",
+        "durationMs": 9724,
+        "queueMs": 6169,
+        "promptTokens": 329,
+        "completionTokens": 107,
+        "error": "invalid citations: expected string[]"
+      },
+      {
+        "jobId": "proposal-architect:simplicity",
+        "status": "failed",
+        "durationMs": 9148,
+        "queueMs": 4216,
+        "promptTokens": 398,
+        "completionTokens": 109,
+        "error": "invalid citations: expected string[]"
+      },
+      {
+        "jobId": "proposal-architect:adversarial",
+        "status": "ok",
+        "durationMs": 7756,
+        "queueMs": 4893,
+        "promptTokens": 329,
+        "completionTokens": 101
+      },
+      {
+        "jobId": "proposal-performance:architect",
+        "status": "failed",
+        "durationMs": 9797,
+        "queueMs": 5854,
+        "promptTokens": 329,
+        "completionTokens": 82,
+        "error": "invalid citations: expected string[]"
+      },
+      {
+        "jobId": "proposal-performance:reliability",
+        "status": "failed",
+        "durationMs": 9437,
+        "queueMs": 5882,
+        "promptTokens": 329,
+        "completionTokens": 107,
+        "error": "invalid citations: expected string[]"
+      },
+      {
+        "jobId": "proposal-performance:simplicity",
+        "status": "failed",
+        "durationMs": 10572,
+        "queueMs": 5640,
+        "promptTokens": 398,
+        "completionTokens": 109,
+        "error": "invalid citations: expected string[]"
+      },
+      {
+        "jobId": "proposal-performance:adversarial",
+        "status": "failed",
+        "durationMs": 8871,
+        "queueMs": 6008,
+        "promptTokens": 329,
+        "completionTokens": 101,
+        "error": "invalid citations: expected string[]"
+      },
+      {
+        "jobId": "proposal-reliability:architect",
+        "status": "ok",
+        "durationMs": 10722,
+        "queueMs": 6779,
+        "promptTokens": 329,
+        "completionTokens": 82
+      },
+      {
+        "jobId": "proposal-reliability:performance",
+        "status": "failed",
+        "durationMs": 8458,
+        "queueMs": 1050,
+        "promptTokens": 329,
+        "completionTokens": 276,
+        "error": "critique.verdict must be support|challenge|reject"
+      },
+      {
+        "jobId": "proposal-reliability:simplicity",
+        "status": "ok",
+        "durationMs": 10970,
+        "queueMs": 6038,
+        "promptTokens": 398,
+        "completionTokens": 109
+      },
+      {
+        "jobId": "proposal-reliability:adversarial",
+        "status": "failed",
+        "durationMs": 8998,
+        "queueMs": 6135,
+        "promptTokens": 329,
+        "completionTokens": 101,
+        "error": "invalid citations: expected string[]"
+      },
+      {
+        "jobId": "proposal-simplicity:architect",
+        "status": "failed",
+        "durationMs": 3951,
+        "queueMs": 8,
+        "promptTokens": 329,
+        "completionTokens": 82,
+        "error": "dispatch cap exceeded: stage critique already used 28/28 dispatches; refusing further provider calls for this stage"
+      },
+      {
+        "jobId": "proposal-simplicity:performance",
+        "status": "failed",
+        "durationMs": 7414,
+        "queueMs": 6,
+        "promptTokens": 329,
+        "completionTokens": 276,
+        "error": "dispatch cap exceeded: stage critique already used 28/28 dispatches; refusing further provider calls for this stage"
+      },
+      {
+        "jobId": "proposal-simplicity:reliability",
+        "status": "failed",
+        "durationMs": 3563,
+        "queueMs": 8,
+        "promptTokens": 329,
+        "completionTokens": 107,
+        "error": "dispatch cap exceeded: stage critique already used 28/28 dispatches; refusing further provider calls for this stage"
+      },
+      {
+        "jobId": "proposal-simplicity:adversarial",
+        "status": "failed",
+        "durationMs": 2871,
+        "queueMs": 8,
+        "promptTokens": 329,
+        "completionTokens": 101,
+        "error": "dispatch cap exceeded: stage critique already used 28/28 dispatches; refusing further provider calls for this stage"
+      },
+      {
+        "jobId": "proposal-adversarial:architect",
+        "status": "failed",
+        "durationMs": 12,
+        "queueMs": 0,
+        "promptTokens": 329,
+        "completionTokens": 82,
+        "error": "dispatch cap exceeded: stage critique already used 28/28 dispatches; refusing further provider calls for this stage"
+      },
+      {
+        "jobId": "proposal-adversarial:performance",
+        "status": "failed",
+        "durationMs": 13,
+        "queueMs": 0,
+        "promptTokens": 329,
+        "completionTokens": 276,
+        "error": "dispatch cap exceeded: stage critique already used 28/28 dispatches; refusing further provider calls for this stage"
+      },
+      {
+        "jobId": "proposal-adversarial:reliability",
+        "status": "failed",
+        "durationMs": 14,
+        "queueMs": 0,
+        "promptTokens": 329,
+        "completionTokens": 107,
+        "error": "dispatch cap exceeded: stage critique already used 28/28 dispatches; refusing further provider calls for this stage"
+      },
+      {
+        "jobId": "proposal-adversarial:simplicity",
+        "status": "failed",
+        "durationMs": 14,
+        "queueMs": 0,
+        "promptTokens": 398,
+        "completionTokens": 109,
+        "error": "dispatch cap exceeded: stage critique already used 28/28 dispatches; refusing further provider calls for this stage"
+      }
+    ],
+    "5": [
+      {
+        "jobId": "proposal-architect:performance",
+        "status": "ok",
+        "durationMs": 14626,
+        "queueMs": 8812,
+        "promptTokens": 329,
+        "completionTokens": 123
+      },
+      {
+        "jobId": "proposal-architect:reliability",
+        "status": "ok",
+        "durationMs": 4441,
+        "queueMs": 0,
+        "promptTokens": 329,
+        "completionTokens": 95
+      },
+      {
+        "jobId": "proposal-architect:simplicity",
+        "status": "failed",
+        "durationMs": 13640,
+        "queueMs": 8872,
+        "promptTokens": 398,
+        "completionTokens": 88,
+        "error": "invalid citations: expected string[]"
+      },
+      {
+        "jobId": "proposal-architect:adversarial",
+        "status": "failed",
+        "durationMs": 9728,
+        "queueMs": 5852,
+        "promptTokens": 329,
+        "completionTokens": 116,
+        "error": "invalid citations: expected string[]"
+      },
+      {
+        "jobId": "proposal-performance:architect",
+        "status": "failed",
+        "durationMs": 11212,
+        "queueMs": 6642,
+        "promptTokens": 396,
+        "completionTokens": 110,
+        "error": "invalid citations: expected string[]"
+      },
+      {
+        "jobId": "proposal-performance:reliability",
+        "status": "failed",
+        "durationMs": 11712,
+        "queueMs": 6249,
+        "promptTokens": 329,
+        "completionTokens": 95,
+        "error": "invalid citations: expected string[]"
+      },
+      {
+        "jobId": "proposal-performance:simplicity",
+        "status": "failed",
+        "durationMs": 9958,
+        "queueMs": 5190,
+        "promptTokens": 398,
+        "completionTokens": 88,
+        "error": "invalid citations: expected string[]"
+      },
+      {
+        "jobId": "proposal-performance:adversarial",
+        "status": "failed",
+        "durationMs": 11579,
+        "queueMs": 7703,
+        "promptTokens": 329,
+        "completionTokens": 116,
+        "error": "invalid citations: expected string[]"
+      },
+      {
+        "jobId": "proposal-reliability:architect",
+        "status": "ok",
+        "durationMs": 8593,
+        "queueMs": 4023,
+        "promptTokens": 396,
+        "completionTokens": 110
+      },
+      {
+        "jobId": "proposal-reliability:performance",
+        "status": "failed",
+        "durationMs": 10884,
+        "queueMs": 5070,
+        "promptTokens": 329,
+        "completionTokens": 123,
+        "error": "invalid citations: expected string[]"
+      },
+      {
+        "jobId": "proposal-reliability:simplicity",
+        "status": "ok",
+        "durationMs": 11922,
+        "queueMs": 7154,
+        "promptTokens": 398,
+        "completionTokens": 88
+      },
+      {
+        "jobId": "proposal-reliability:adversarial",
+        "status": "failed",
+        "durationMs": 10771,
+        "queueMs": 6895,
+        "promptTokens": 329,
+        "completionTokens": 116,
+        "error": "invalid citations: expected string[]"
+      },
+      {
+        "jobId": "proposal-simplicity:architect",
+        "status": "ok",
+        "durationMs": 9592,
+        "queueMs": 5022,
+        "promptTokens": 396,
+        "completionTokens": 110
+      },
+      {
+        "jobId": "proposal-simplicity:performance",
+        "status": "failed",
+        "durationMs": 5824,
+        "queueMs": 10,
+        "promptTokens": 329,
+        "completionTokens": 123,
+        "error": "dispatch cap exceeded: stage critique already used 28/28 dispatches; refusing further provider calls for this stage"
+      },
+      {
+        "jobId": "proposal-simplicity:reliability",
+        "status": "failed",
+        "durationMs": 5475,
+        "queueMs": 12,
+        "promptTokens": 329,
+        "completionTokens": 95,
+        "error": "dispatch cap exceeded: stage critique already used 28/28 dispatches; refusing further provider calls for this stage"
+      },
+      {
+        "jobId": "proposal-simplicity:adversarial",
+        "status": "failed",
+        "durationMs": 3882,
+        "queueMs": 6,
+        "promptTokens": 329,
+        "completionTokens": 116,
+        "error": "dispatch cap exceeded: stage critique already used 28/28 dispatches; refusing further provider calls for this stage"
+      },
+      {
+        "jobId": "proposal-adversarial:architect",
+        "status": "failed",
+        "durationMs": 16,
+        "queueMs": 0,
+        "promptTokens": 396,
+        "completionTokens": 110,
+        "error": "dispatch cap exceeded: stage critique already used 28/28 dispatches; refusing further provider calls for this stage"
+      },
+      {
+        "jobId": "proposal-adversarial:performance",
+        "status": "failed",
+        "durationMs": 14,
+        "queueMs": 0,
+        "promptTokens": 329,
+        "completionTokens": 123,
+        "error": "dispatch cap exceeded: stage critique already used 28/28 dispatches; refusing further provider calls for this stage"
+      },
+      {
+        "jobId": "proposal-adversarial:reliability",
+        "status": "failed",
+        "durationMs": 14,
+        "queueMs": 0,
+        "promptTokens": 329,
+        "completionTokens": 95,
+        "error": "dispatch cap exceeded: stage critique already used 28/28 dispatches; refusing further provider calls for this stage"
+      },
+      {
+        "jobId": "proposal-adversarial:simplicity",
+        "status": "failed",
+        "durationMs": 15,
+        "queueMs": 0,
+        "promptTokens": 398,
+        "completionTokens": 88,
+        "error": "dispatch cap exceeded: stage critique already used 28/28 dispatches; refusing further provider calls for this stage"
+      }
+    ],
+    "8": [
+      {
+        "jobId": "proposal-architect:performance",
+        "status": "ok",
+        "durationMs": 21620,
+        "queueMs": 12944,
+        "promptTokens": 396,
+        "completionTokens": 80
+      },
+      {
+        "jobId": "proposal-architect:reliability",
+        "status": "ok",
+        "durationMs": 8728,
+        "queueMs": 487,
+        "promptTokens": 329,
+        "completionTokens": 103
+      },
+      {
+        "jobId": "proposal-architect:simplicity",
+        "status": "ok",
+        "durationMs": 15619,
+        "queueMs": 7484,
+        "promptTokens": 398,
+        "completionTokens": 92
+      },
+      {
+        "jobId": "proposal-architect:adversarial",
+        "status": "failed",
+        "durationMs": 17495,
+        "queueMs": 5552,
+        "promptTokens": 398,
+        "completionTokens": 111,
+        "error": "invalid citations: expected string[]"
+      },
+      {
+        "jobId": "proposal-performance:architect",
+        "status": "failed",
+        "durationMs": 39840,
+        "queueMs": 31034,
+        "promptTokens": 396,
+        "completionTokens": 107,
+        "error": "dispatch cap exceeded: stage critique already used 28/28 dispatches; refusing further provider calls for this stage"
+      },
+      {
+        "jobId": "proposal-performance:reliability",
+        "status": "failed",
+        "durationMs": 17711,
+        "queueMs": 9470,
+        "promptTokens": 329,
+        "completionTokens": 103,
+        "error": "invalid citations: expected string[]"
+      },
+      {
+        "jobId": "proposal-performance:simplicity",
+        "status": "failed",
+        "durationMs": 21342,
+        "queueMs": 13207,
+        "promptTokens": 398,
+        "completionTokens": 92,
+        "error": "invalid citations: expected string[]"
+      },
+      {
+        "jobId": "proposal-performance:adversarial",
+        "status": "failed",
+        "durationMs": 23451,
+        "queueMs": 11508,
+        "promptTokens": 398,
+        "completionTokens": 111,
+        "error": "invalid citations: expected string[]"
+      },
+      {
+        "jobId": "proposal-reliability:architect",
+        "status": "failed",
+        "durationMs": 17984,
+        "queueMs": 9178,
+        "promptTokens": 396,
+        "completionTokens": 107,
+        "error": "critique.verdict must be support|challenge|reject"
+      },
+      {
+        "jobId": "proposal-reliability:performance",
+        "status": "ok",
+        "durationMs": 20078,
+        "queueMs": 11402,
+        "promptTokens": 396,
+        "completionTokens": 80
+      },
+      {
+        "jobId": "proposal-reliability:simplicity",
+        "status": "ok",
+        "durationMs": 17561,
+        "queueMs": 9426,
+        "promptTokens": 398,
+        "completionTokens": 92
+      },
+      {
+        "jobId": "proposal-reliability:adversarial",
+        "status": "ok",
+        "durationMs": 21773,
+        "queueMs": 9830,
+        "promptTokens": 398,
+        "completionTokens": 111
+      },
+      {
+        "jobId": "proposal-simplicity:architect",
+        "status": "failed",
+        "durationMs": 18544,
+        "queueMs": 9738,
+        "promptTokens": 396,
+        "completionTokens": 107,
+        "error": "invalid citations: expected string[]"
+      },
+      {
+        "jobId": "proposal-simplicity:performance",
+        "status": "ok",
+        "durationMs": 18282,
+        "queueMs": 9606,
+        "promptTokens": 396,
+        "completionTokens": 80
+      },
+      {
+        "jobId": "proposal-simplicity:reliability",
+        "status": "failed",
+        "durationMs": 8246,
+        "queueMs": 5,
+        "promptTokens": 329,
+        "completionTokens": 103,
+        "error": "dispatch cap exceeded: stage critique already used 28/28 dispatches; refusing further provider calls for this stage"
+      },
+      {
+        "jobId": "proposal-simplicity:adversarial",
+        "status": "failed",
+        "durationMs": 10452,
+        "queueMs": 0,
+        "promptTokens": 398,
+        "completionTokens": 111,
+        "error": "dispatch cap exceeded: stage critique already used 28/28 dispatches; refusing further provider calls for this stage"
+      },
+      {
+        "jobId": "proposal-adversarial:architect",
+        "status": "failed",
+        "durationMs": 9,
+        "queueMs": 0,
+        "promptTokens": 396,
+        "completionTokens": 107,
+        "error": "dispatch cap exceeded: stage critique already used 28/28 dispatches; refusing further provider calls for this stage"
+      },
+      {
+        "jobId": "proposal-adversarial:performance",
+        "status": "failed",
+        "durationMs": 7,
+        "queueMs": 0,
+        "promptTokens": 396,
+        "completionTokens": 80,
+        "error": "dispatch cap exceeded: stage critique already used 28/28 dispatches; refusing further provider calls for this stage"
+      },
+      {
+        "jobId": "proposal-adversarial:reliability",
+        "status": "failed",
+        "durationMs": 9,
+        "queueMs": 0,
+        "promptTokens": 329,
+        "completionTokens": 103,
+        "error": "dispatch cap exceeded: stage critique already used 28/28 dispatches; refusing further provider calls for this stage"
+      },
+      {
+        "jobId": "proposal-adversarial:simplicity",
+        "status": "failed",
+        "durationMs": 8,
+        "queueMs": 0,
+        "promptTokens": 398,
+        "completionTokens": 92,
+        "error": "dispatch cap exceeded: stage critique already used 28/28 dispatches; refusing further provider calls for this stage"
+      }
+    ]
+  },
+  "bestConcurrency": null
+}

@@ -77,6 +77,12 @@ export async function runEvolutionMission(options: {
   repoRoot?: string;
   /** When provided, native evolution checkpoints each stage so a killed run resumes. */
   checkpointDir?: string;
+  /** Bounded critique job concurrency (default NIGHT_SHIFT_CRITIQUE_CONCURRENCY or 4). */
+  critiqueConcurrency?: number;
+  /** Per-critique-job timeout in ms (default NIGHT_SHIFT_CRITIQUE_TIMEOUT_MS or 120000). */
+  critiqueTimeoutMs?: number;
+  /** Optional per-role context provider (interface; the Forge role context lands in PR7). */
+  contextFor?: EvolutionRoundsDeps["contextFor"];
   /** When provided, mission milestones are appended to the hash-chained run log. */
   runLog?: RunLog;
   /**
@@ -174,12 +180,32 @@ export async function runEvolutionMission(options: {
     // for lack of a mission (proven live 2026-12-22: 5/5 declines).
     const goalText = `MISSION GOAL: ${options.mission.goal}\nBase commit: ${options.mission.baseCommit}\nPropose concrete changes to named files, or decline explicitly if nothing is worth changing.`;
     const contextText = [goalText, ...context.map((entry) => entry.record.text)].join("\n\n").slice(0, 30_000);
+    const envInt = (name: string, fallback: number): number => {
+      const raw = process.env[name]?.trim();
+      if (!raw) return fallback;
+      const value = Number(raw);
+      return Number.isFinite(value) ? value : fallback;
+    };
+    const critiqueConcurrency = options.critiqueConcurrency ?? envInt("NIGHT_SHIFT_CRITIQUE_CONCURRENCY", 4);
+    const critiqueTimeoutMs = options.critiqueTimeoutMs ?? envInt("NIGHT_SHIFT_CRITIQUE_TIMEOUT_MS", 120_000);
     await nativeAudit.runLog.append("mission.evolution.start", { roles: 5 });
+    await nativeAudit.runLog.append("mission.critique.lane", {
+      concurrency: critiqueConcurrency,
+      timeoutMs: critiqueTimeoutMs,
+      // Honest: PR4 wires the contextFor interface; meaningful per-role
+      // content is only what the caller supplies until PR7 adds Forge packs.
+      contextMode: options.contextFor ? "caller-provided" : "shared",
+      signal: Boolean(options.signal),
+    });
     const evolution = await runOmegaEvolution({
       mission: options.mission,
       context: contextText,
       repoRoot: nativeAudit.repoRoot,
       checkpointDir: options.checkpointDir,
+      critiqueConcurrency,
+      critiqueTimeoutMs,
+      signal: options.signal,
+      contextFor: options.contextFor,
       propose: options.native.propose,
       critique: options.native.critique,
       synthesize: options.native.synthesize,
