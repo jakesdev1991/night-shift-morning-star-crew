@@ -148,3 +148,45 @@ test("synthesis with non-verbatim originals is rejected", async () => {
   });
   await assert.rejects(() => runOmegaEvolution(deps), /verbatim/);
 });
+
+
+test("fabricated, traversal, and out-of-range file citations are rejected", async () => {
+  const deps = makeDeps({
+    critique: async () => ({
+      weaknesses: ["unverified claim"],
+      missingConsiderations: [],
+      citations: ["src/does-not-exist.ts", "../package.json", "src/lab/evolution-rounds.ts#L999999"],
+      verdict: "challenge",
+    }),
+  });
+  await assert.rejects(() => runOmegaEvolution(deps), /without citations/);
+});
+
+test("peer review enforces a per-proposal quorum", async () => {
+  const deps = makeDeps({
+    critique: async (critic) => {
+      if (critic === "adversarial" || critic === "reliability") throw new Error("critic unavailable");
+      return { weaknesses: ["claim"], missingConsiderations: [], citations: ["src/lab/evolution-rounds.ts"], verdict: "challenge" };
+    },
+  });
+  await assert.rejects(() => runOmegaEvolution(deps), /received only 2\/4 successful critiques/);
+});
+
+test("mandatory audit sink failure aborts the mission", async () => {
+  const deps = makeDeps({
+    onEvent: async (type) => { if (type === "evolution.proposal") throw new Error("audit disk unavailable"); },
+  });
+  await assert.rejects(() => runOmegaEvolution(deps), /audit disk unavailable/);
+});
+
+test("synthesis must provide all four distinct strategy variants", async () => {
+  const deps = makeDeps({
+    synthesize: async (proposals) => ({
+      variants: [
+        { kind: "standalone", description: "x", parentProposalIds: ["proposal-architect"], retained: [], discarded: [], combined: [], rationale: "r" },
+      ],
+      originals: proposals,
+    }),
+  });
+  await assert.rejects(() => runOmegaEvolution(deps), /exactly one of each required variant/);
+});
