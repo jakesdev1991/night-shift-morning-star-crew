@@ -98,6 +98,9 @@ export { createSandboxedTirionExecutor, buildTirionSandboxArgs, buildTirionSandb
 export { loadRoutes, parseRoutes, DEFAULT_ROUTES } from "./routing/model-routing.ts";
 export type { RouteSet, RoutePolicy, RouteStage, RouteBackend, AccountPool } from "./routing/model-routing.ts";
 export { createLiteLLMProvider, lintLitellmProxyConfig, assertLiteLLMBaseUrl } from "./routing/litellm.ts";
+export { createLocalOpenAIProvider, assertLocalRoute } from "./routing/local-openai.ts";
+export type { LocalCallMetric, LocalCallOutcome, LocalProviderOptions } from "./routing/local-openai.ts";
+export { assertLoopbackBaseUrl } from "./routing/model-routing.ts";
 export type { RouteDispatch, DispatchCaps } from "./lab/brokered-evolution.ts";
 export { Forge } from "./forge/forge.ts";
 export type { ForgeOptions, EditResult, DependencyReport } from "./forge/forge.ts";
