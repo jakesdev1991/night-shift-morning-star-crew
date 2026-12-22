@@ -90,10 +90,10 @@ function isVerifiableCitation(citation: string, repoRoot: string): boolean {
     const root = realpathSync(repoRoot);
     const candidate = resolve(root, filePath);
     const lexicalRelative = relative(root, candidate);
-    if (!lexicalRelative || lexicalRelative === ".." || lexicalRelative.startsWith(\`..\${sep}\`) || isAbsolute(lexicalRelative)) return false;
+    if (!lexicalRelative || lexicalRelative === ".." || lexicalRelative.startsWith(`..${sep}`) || isAbsolute(lexicalRelative)) return false;
     const target = realpathSync(candidate);
     const actualRelative = relative(root, target);
-    if (actualRelative === ".." || actualRelative.startsWith(\`..\${sep}\`) || isAbsolute(actualRelative)) return false;
+    if (actualRelative === ".." || actualRelative.startsWith(`..${sep}`) || isAbsolute(actualRelative)) return false;
     if (!statSync(target).isFile()) return false;
     if (startRaw !== undefined) {
       const lines = readFileSync(target, "utf8").split(/\r?\n/).length;
