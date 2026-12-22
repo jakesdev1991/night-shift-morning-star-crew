@@ -169,3 +169,37 @@ A ~395k-token supervised smoke therefore accounts at roughly ten
 cents. Earlier logs before this correction used rates roughly
 75-100x too high and overstate cost; token counts in those logs are
 unaffected.
+
+## Dec 22, 2026 — hardening stack merged (main `67224f7`)
+
+Merged: PR #41 (evolution evidence/quorum/citation hardening + 9-test
+repair), PR #42 (byte upper-bound reservation, zero-usage fallback,
+per-call `onSettle` audit record), PR #43 (loopback SafetyBroker proxy
+metering Tirion per call), PR #44 (durable evolution checkpoints + fatal
+critique stop). `main`: 259/259 tests, typecheck, build, coverage,
+SonarQube Cloud gate `OK` (API), Lean kernel-check green.
+
+Classification after the merge:
+
+| Capability | Implemented | Tested | Demonstrated |
+| --- | --- | --- | --- |
+| Omega proposals → critiques → 4 synthesis variants | Yes | Yes (234/242 on branches; 259 on main) | Supervised live smoke 2026-12-22T14:06Z: 5 proposals, 20 critiques, 4 variants, 346,823 tokens / $6.91 accounted, log VALID (95 events), broker drained to 0 |
+| Tournament selects a winner on real gates | Yes | Yes (offline) | **No** — the smoke evaluator supplies `unknown` gates, so the live tournament correctly ends `blocked` |
+| Tirion per-call metering | Loopback brokered proxy (default path for `runTirion` with a broker; sandboxed executor too) | Yes — real `tirion 0.5.0.983` subprocess against a loopback upstream, 1 request / 47 tokens, agrees with Tirion's own 42/5 report | **No** live-provider demonstration; `TIRION_PER_CALL_METERING === false`, unattended Tirion disabled |
+| Spending boundary | Byte upper-bound reservation, output cap clamp, zero/missing usage charges reservation, kill switch before reservation, `onSettle` reconciliation records | Adversarial tests | Not a vendor-invoice guarantee; provider-account spend caps remain operator-configured |
+| Crash recovery | Transactional checkpoints for crew workflow and evolution stages; broker TTL reaping | Fault-injection tests (kill mid-critique/synthesis, corrupt checkpoint fallback, SIGKILL pull-the-plug) | Offline only; no live interruption/restart run yet |
+| Candidate arena (Tirion + tests + candidate-bound Sonar) | Yes | Offline tests | Not run live end to end |
+
+### Current blockers (in order)
+
+1. **Live end-to-end mission with real gates** — needs a supervised live
+   run with an evaluator that runs real tests and candidate-bound SonarQube
+   verification (smoke cannot select a winner by design). Requires Jacob's
+   explicit go-ahead and a raised budget (the 200k token / $5 `.env` default
+   is exceeded by one full run; `runs/SIX-HOUR-LAUNCH.md` shows the pattern).
+2. **Live-provider Tirion per-call metering** — loopback path verified;
+   one supervised live Tirion run through the proxy is required before
+   `TIRION_PER_CALL_METERING` can flip and before any unattended Tirion.
+3. **Six-hour unattended run** — blocked on 2 and budget authorization.
+4. **Provider-account spend caps** — operator-configured, not code-enforced.
+5. **Demo video (≤3 min)** and feedback form — not yet recorded/submitted.

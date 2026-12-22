@@ -35,3 +35,19 @@ API keys, private prompts, personal information, or unreviewed logs. Current
 safety blockers in the [readiness tracker](../docs/CONTEST_READINESS.md)
 apply before any unattended paid or Tirion run; this guide does not authorize
 or implement one.
+
+## Published artifacts (reviewed, secret-scan clean)
+
+| File | Run (UTC) | What it shows |
+| --- | --- | --- |
+| `smoke-2026-12-21T21-29-55-246Z.{jsonl,-report.md}` | Dec 21 21:29 | Early supervised smoke |
+| `smoke-2026-12-21T22-50-10-720Z.{jsonl,-report.md}` | Dec 21 22:50 | Early supervised smoke |
+| `smoke-2026-12-22T11-30-35-872Z.{jsonl,-report.md}` | Dec 22 11:30 | 5/5 proposals, 20/20 critiques, synthesis failed on a dispatch cap (fixed in #37) |
+| `smoke-2026-12-22T12-34-27-257Z.{jsonl,-report.md}` | Dec 22 12:34 | Citation gate rejection (fixed in #39/#41) |
+| `smoke-2026-12-22T14-06-02-659Z.{jsonl,-report.md}` | Dec 22 14:06–15:09 | **Best smoke:** 5 proposals, 20 critiques, 4 synthesis variants; tournament `blocked` (smoke gates are `unknown` by design); 346,823 tokens / $6.91 accounted; drained true / 0 open reservations; log VALID, 95 events |
+
+The 14:06Z run is a supervised smoke on the working tree of the #41
+hardening branch, not on final `main`. Runtime broker-state files
+(`*.json`, `*.rate.json`) and runner `.out`/`.pid` files are intentionally
+not committed. A successful end-to-end mission (winner selected, candidate
+tests and candidate-bound SonarQube evidence) has **not** been produced yet.

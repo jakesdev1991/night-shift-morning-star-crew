@@ -10,28 +10,39 @@ failing tests, hands repairs to Tirion, and nothing merges until the
 SonarQube quality gate and the test suite both pass. You wake up to a
 morning report, not a surprise.
 
-> **Current implementation status:** the repository has the persistent
-> broker, Omega role wiring, checkpointed controller workflow, and offline
-> tests. Live Omega crew execution and a small supervised Tirion build on
-> Nemotron 550B are demonstrated; a passing SonarQube Cloud gate and an
-> unattended overnight run are not yet demonstrated. The sections below describe the intended system; see
-> [`docs/CONTEST_READINESS.md`](docs/CONTEST_READINESS.md) for the
-> implemented / tested / demonstrated split. We will not label simulations
-> or model-level Lean proofs as live autonomous-operation evidence.
+> **Current implementation status (Dec 22, 2026):** the persistent broker,
+> Omega role wiring, native multi-round evolution pipeline, checkpointed
+> controller workflow and an offline test suite (259 tests on `main`) are in
+> place. A **supervised live smoke on Dec 22** completed 5/5 role proposals,
+> 20/20 peer critiques and 4/4 synthesis variants against NVIDIA NIM, with a
+> verified hash-chained run log, a drained broker and an honest morning
+> report (`runs/smoke-2026-12-22T14-06-02-659Z-report.md`); the tournament
+> ended `blocked` because the smoke evaluator supplies no real gates, so it
+> is **not** a successful end-to-end mission. The SonarQube Cloud gate is
+> `OK` on `main` and on the merged hardening PRs (#41–#44, quality-gate API
+> checked Dec 22). **Not yet demonstrated:** a live winning candidate with
+> candidate-bound SonarQube verification, live-provider per-call metering of
+> Tirion (`TIRION_PER_CALL_METERING` is still `false`, so unattended Tirion
+> stays disabled), a six-hour unattended run, and the demo video. See
+> [`docs/CONTEST_READINESS.md`](docs/CONTEST_READINESS.md) and
+> [`docs/CONTEST_EVIDENCE.md`](docs/CONTEST_EVIDENCE.md) for the
+> implemented / tested / demonstrated split.
 
 ## Judges’ three-minute tour
 
 This tour separates reproducible offline checks from evidence still to be
-collected. **No six-hour live run, passing main-branch SonarQube gate, or
-submission video is claimed here.**
+collected. **No six-hour live run or submission video is claimed here.**
 
 1. **The story:** [three-minute demo script](docs/DEMO_SCRIPT.md) (planned;
    video not yet recorded).
 2. **The gate:** [SonarCloud dashboard](https://sonarcloud.io/dashboard?id=jakesdev1991_night-shift-morning-star-crew)
    and [GitHub Actions](https://github.com/jakesdev1991/night-shift-morning-star-crew/actions/workflows/sonar.yml).
-   Public dashboard access and a passing gate on main still need verification.
-3. **The overnight evidence:** [run evidence guide](runs/README.md). A live
-   run log and its morning report have not yet been published.
+   Quality gate `OK` on `main` and PRs #41–#44 (API checked Dec 22).
+3. **The live evidence:** [run evidence guide](runs/README.md) and the
+   Dec 22 supervised smoke ([log](runs/smoke-2026-12-22T14-06-02-659Z.jsonl),
+   [morning report](runs/smoke-2026-12-22T14-06-02-659Z-report.md)). It
+   proves proposal → critique → synthesis → verified log → drained broker;
+   it does not prove a winning candidate.
 4. **Try the safety and evidence demos:** `npm install`, then
    `npm run broker:demo` and `npm run capsule:demo`. These are offline
    demonstrations, not evidence of an unattended live run.
@@ -73,7 +84,11 @@ autonomous crew can be trusted overnight:
 - **Tirion owns implementation.** [Sonar's Tirion](https://www.wemakedevs.org/hackathons/nightshift)
   coding agent writes and repairs the actual project code, runs tools, and
   produces the diffs and commits. Tirion is the main tool this project is
-  built with, from the first implementation commit onward.
+  built with, from the first implementation commit onward. Its provider
+  requests are routed through a loopback SafetyBroker proxy that meters each
+  request (verified with the real tirion binary against a loopback upstream);
+  live-provider per-call metering is not yet demonstrated, so unattended
+  Tirion stays disabled.
 - **The safety broker owns the limits.** Every model request passes through
   one broker that enforces a persistent token/spend budget with a hard stop,
   a global requests-per-minute rate limit, reservations before calls, and a
@@ -152,6 +167,12 @@ prove recorded events happened.
 - Tirion (Sonar) — primary coding agent; writes and repairs project code.
 - Omega (Future AGI) — agent framework running the crew.
 - Muse (Meta) — planning, review, and repository skeleton setup assistance.
+- Hermes (AI engineering orchestrator) — contest hardening with human review:
+  repaired the Peer-review/citation/audit PR (#41), audited the spending
+  boundary (#42), built the loopback brokered metering proxy for Tirion (#43)
+  and the durable evolution checkpoint recovery (#44). All changes went
+  through PR review, CI, SonarQube and the Lean kernel-check; live provider
+  runs were supervised and explicitly authorized.
 
 ## Timeline (EST)
 
