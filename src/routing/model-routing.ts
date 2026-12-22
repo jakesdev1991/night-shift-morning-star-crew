@@ -145,7 +145,7 @@ export function parseRoutes(json: string, options: ParseOptions = {}): RouteSet 
 
 export const DEFAULT_ROUTES: RouteSet = {
   proposal: { backend: "direct", model: "nvidia/nemotron-3.5-super-vl-120b-a12b", account: "default", maxOutputTokens: 8192, reason: "reasoning model burns ~4000 reasoning tokens before answering; smaller caps truncate or force declines" },
-  critique: { backend: "direct", model: "nvidia/nemotron-3.5-super-vl-120b-a12b", account: "default", maxOutputTokens: 4096, reason: "reasoning model: 700 truncated every critique live (length)" },
+  critique: { backend: "direct", model: "nvidia/nemotron-3.5-super-vl-120b-a12b", account: "default", maxOutputTokens: 8192, reason: "reasoning model: 4096 still truncated critiques live 2026-12-22 (unterminated JSON, length)" },
   synthesis: { backend: "direct", model: "nvidia/nemotron-3.5-super-vl-120b-a12b", account: "default", maxOutputTokens: 8192, reason: "synthesis JSON truncated at 2048 live; reasoning needs headroom" },
 };
 

@@ -163,8 +163,10 @@ export const DEFAULT_DISPATCH_CAPS: Required<{ [K in keyof DispatchCaps]: Record
   // critique: one critic reviews up to 4 proposals, 2 dispatches each.
   // synthesis: one call plus one spare turn.
   perRole: { proposal: 4, critique: 8, synthesis: 2 },
-  // proposal: 5 roles x per-role cap. critique: 5 active x 4 critics.
-  perStage: { proposal: 20, critique: 20, synthesis: 2 },
+  // proposal: 5 roles x per-role cap. critique: 5 active x 4 critics
+  // = 20 initial calls plus headroom for up to 8 repairs, so one
+  // repaired critique cannot starve a later critic of its first call.
+  perStage: { proposal: 20, critique: 28, synthesis: 2 },
 };
 
 export function createBrokeredEvolution(options: {
@@ -319,7 +321,11 @@ export function createBrokeredEvolution(options: {
     // multiple agents are registered; roles then delegate to each other
     // instead of answering (the live dispatch loop). These roles are
     // independent by design — no delegation, no tools.
-    const bounded = { maxTurns: 2, modelRetry: false, askAgents: false } as const;
+    // maxTurns 1: a second Omega turn re-sends history and burns a
+    // second dispatch per call; live 2026-12-22 critiques used up to 4
+    // dispatches each and died on turn-2 length truncation. The explicit
+    // repair call in propose/critique/synthesize is the only retry.
+    const bounded = { maxTurns: 1, modelRetry: false, askAgents: false } as const;
     const apps = {
       proposal: createOmega({ agents: proposalAgents, providers: [proposalProvider], defaultAgent: `proposal-${ids.architect}`, ...bounded }),
       critique: createOmega({ agents: critiqueAgents, providers: [critiqueProvider], defaultAgent: `critique-${ids.architect}`, ...bounded }),
