@@ -198,7 +198,7 @@ export class CalibrationStore {
       throw error;
     }
     const records: ReviewerCalibrationRecord[] = [];
-    for (const name of entries.filter((n) => n.endsWith(".json") && n !== "latest.json").sort()) {
+    for (const name of entries.filter((n) => n.endsWith(".json") && n !== "latest.json").sort((a, b) => a.localeCompare(b))) {
       records.push(JSON.parse(await readFile(join(this.dir, name), "utf8")) as ReviewerCalibrationRecord);
     }
     return records;
