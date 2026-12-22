@@ -16,7 +16,7 @@
  */
 
 export type RouteStage = "proposal" | "critique" | "synthesis";
-export type RouteBackend = "direct" | "litellm";
+export type RouteBackend = "direct" | "litellm" | "local";
 /** NVIDIA account pools. Routing must never cross pools implicitly. */
 export type AccountPool = "A" | "B" | "default";
 
@@ -38,6 +38,12 @@ export interface RoutePolicy {
    * falls back to a default rate.
    */
   pricing?: { inputUsdPerToken: number; outputUsdPerToken: number; reasoningUsdPerToken?: number };
+  /**
+   * Local loopback OpenAI-compatible endpoint (required when backend === "local").
+   * Loopback-only, exact model pinning, zero monetary pricing, no tool calls,
+   * no fallback. Local compute is tracked as compute metrics, not USD.
+   */
+  local?: { baseUrl: string; timeoutMs?: number; jsonMode?: boolean };
 }
 
 export interface RouteSet {
@@ -65,6 +71,35 @@ interface ParseOptions {
   accountRegistry?: Record<string, AccountPool>;
 }
 
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
+
+/**
+ * Validate and normalize a local inference base URL. Only loopback http(s)
+ * endpoints are accepted; credentials, queries, fragments and non-/v1 paths
+ * are rejected so a local route can never point at a remote host.
+ */
+export function assertLoopbackBaseUrl(baseUrl: string): string {
+  let url: URL;
+  try {
+    url = new URL(baseUrl);
+  } catch {
+    throw new Error("local base URL is not a valid URL");
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw new Error(`local base URL must be http(s), got ${url.protocol}`);
+  }
+  if (url.username || url.password) throw new Error("local base URL must not embed credentials");
+  if (url.search || url.hash) throw new Error("local base URL must not carry a query or fragment");
+  if (!LOOPBACK_HOSTS.has(url.hostname)) {
+    throw new Error(`local base URL must be loopback (127.0.0.1, localhost or [::1]), got ${url.hostname}`);
+  }
+  const path = url.pathname.replace(/\/+$/, "");
+  if (path !== "" && path !== "/v1") {
+    throw new Error(`local base URL path must be empty or /v1, got ${url.pathname}`);
+  }
+  return `${url.origin}/v1`;
+}
+
 function parseRoutePolicy(stage: RouteStage, raw: unknown, options: ParseOptions = {}): RoutePolicy {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
     throw new Error(`route ${stage}: expected an object`);
@@ -73,8 +108,8 @@ function parseRoutePolicy(stage: RouteStage, raw: unknown, options: ParseOptions
   if (forbidden) throw new Error(`route ${stage}: ${forbidden}`);
   const o = raw as Record<string, unknown>;
   const backend = o.backend;
-  if (backend !== "direct" && backend !== "litellm") {
-    throw new Error(`route ${stage}: backend must be "direct" or "litellm", got ${String(backend)}`);
+  if (backend !== "direct" && backend !== "litellm" && backend !== "local") {
+    throw new Error(`route ${stage}: backend must be "direct", "litellm" or "local", got ${String(backend)}`);
   }
   const model = o.model;
   if (typeof model !== "string" || !model.trim() || model.length > 200) {
@@ -117,7 +152,43 @@ function parseRoutePolicy(stage: RouteStage, raw: unknown, options: ParseOptions
       ...(p.reasoningUsdPerToken !== undefined ? { reasoningUsdPerToken: num(p.reasoningUsdPerToken, "reasoningUsdPerToken") } : {}),
     };
   }
-  return { backend, model: model.trim(), account, maxOutputTokens: maxOutputTokens as number, reason: reason.trim(), ...(pricing ? { pricing } : {}) };
+  let local: RoutePolicy["local"];
+  if (backend === "local") {
+    if (account !== "default") {
+      throw new Error(`route ${stage}: local backend requires account "default", got ${account}`);
+    }
+    if (/^nvidia\//i.test(model.trim())) {
+      throw new Error(`route ${stage}: local backend cannot name an nvidia/ model (${model.trim()}); pin the local model alias instead`);
+    }
+    if (o.local === null || typeof o.local !== "object" || Array.isArray(o.local)) {
+      throw new Error(`route ${stage}: local backend requires a local { baseUrl } object`);
+    }
+    const l = o.local as Record<string, unknown>;
+    if (typeof l.baseUrl !== "string") throw new Error(`route ${stage}: local.baseUrl must be a string`);
+    const baseUrl = assertLoopbackBaseUrl(l.baseUrl);
+    let timeoutMs = 120_000;
+    if (l.timeoutMs !== undefined) {
+      if (!Number.isSafeInteger(l.timeoutMs) || (l.timeoutMs as number) < 1000 || (l.timeoutMs as number) > 600_000) {
+        throw new Error(`route ${stage}: local.timeoutMs must be a safe integer in [1000, 600000]`);
+      }
+      timeoutMs = l.timeoutMs as number;
+    }
+    let jsonMode = true;
+    if (l.jsonMode !== undefined) {
+      if (typeof l.jsonMode !== "boolean") throw new Error(`route ${stage}: local.jsonMode must be a boolean`);
+      jsonMode = l.jsonMode;
+    }
+    if (!pricing) {
+      throw new Error(`route ${stage}: local backend requires explicit zero pricing { inputUsdPerToken: 0, outputUsdPerToken: 0 }`);
+    }
+    if (pricing.inputUsdPerToken !== 0 || pricing.outputUsdPerToken !== 0 || (pricing.reasoningUsdPerToken ?? 0) !== 0) {
+      throw new Error(`route ${stage}: local backend pricing must be exactly zero (local inference has no API invoice; compute is tracked separately)`);
+    }
+    local = { baseUrl, timeoutMs, jsonMode };
+  } else if (o.local !== undefined) {
+    throw new Error(`route ${stage}: local configuration is only valid with backend "local"`);
+  }
+  return { backend, model: model.trim(), account, maxOutputTokens: maxOutputTokens as number, reason: reason.trim(), ...(pricing ? { pricing } : {}), ...(local ? { local } : {}) };
 }
 
 /** Parse and validate a route table, e.g. from NIGHT_SHIFT_ROUTES. Fails closed on any invalid entry. */

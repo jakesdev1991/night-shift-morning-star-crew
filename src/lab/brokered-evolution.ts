@@ -1,8 +1,9 @@
 import { agent, createOmega, type ModelProvider } from "@future-agi/omega-core";
 import type { SafetyBroker } from "../safety/broker.ts";
 import { brokeredProvider, NIM_MODEL_PRICING, type ModelPricing } from "../crew/brokered-provider.ts";
-import { DEFAULT_ROUTES, assertDirectRoutesMatch, type RouteSet, type RouteStage } from "../routing/model-routing.ts";
+import { DEFAULT_ROUTES, assertDirectRoutesMatch, type RouteBackend, type RouteSet, type RouteStage } from "../routing/model-routing.ts";
 import { createLiteLLMProvider } from "../routing/litellm.ts";
+import { createLocalOpenAIProvider, type LocalCallMetric } from "../routing/local-openai.ts";
 import { OMEGA_ROLE_BRIEFS, PEER_REVIEW_BRIEF, SYNTHESIS_BRIEF } from "./evolution-roles.ts";
 import type { OmegaRole, OmegaProposal, PeerCritique, SynthesisOutput } from "./evolution-rounds.ts";
 import { OMEGA_ROLES } from "./evolution-rounds.ts";
@@ -123,7 +124,7 @@ function parseSynthesis(raw: unknown, originals: OmegaProposal[]): SynthesisOutp
  */
 export interface RouteDecision {
   stage: RouteStage;
-  backend: "direct" | "litellm";
+  backend: RouteBackend;
   model: string;
   account: string;
   maxOutputTokens: number;
@@ -196,6 +197,10 @@ export function createBrokeredEvolution(options: {
    * an unrecorded call must never reach a provider.
    */
   onDispatch?: (dispatch: RouteDispatch) => void | Promise<void>;
+  /** Called and awaited after every local-backend call with compute metrics (latency, tokens, outcome). */
+  onLocalCall?: (metric: LocalCallMetric & { stage: RouteStage }) => void | Promise<void>;
+  /** Test seam for the local endpoint; production uses global fetch. */
+  localFetch?: typeof fetch;
   /** Hard per-role / per-stage dispatch caps. Defaults to DEFAULT_DISPATCH_CAPS. */
   dispatchCaps?: DispatchCaps;
 }): BrokeredEvolution {
@@ -284,6 +289,15 @@ export function createBrokeredEvolution(options: {
     let raw: ModelProvider;
     if (route.backend === "litellm") {
       raw = createLiteLLMProvider({ baseUrl: options.litellmBaseUrl ?? process.env.LITELLM_BASE_URL ?? "http://127.0.0.1:4000", route });
+    } else if (route.backend === "local") {
+      // Local critique route: loopback-only, model-pinned, zero monetary
+      // pricing (enforced by routing + assertLocalRoute). Compute metrics are
+      // recorded via onLocalCall; no fallback to any other model exists.
+      raw = createLocalOpenAIProvider({
+        route,
+        fetch: options.localFetch,
+        onCall: async (metric) => { await options.onLocalCall?.({ ...metric, stage }); },
+      });
     } else {
       raw = provider;
     }
