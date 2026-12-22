@@ -4,13 +4,33 @@ A separate fast model for adversarial peer critique. Proposal generation and
 synthesis stay on the primary reasoning model; the small model is a
 subordinate reviewer, never an architect, implementer or decision authority.
 
-Status: routing + local provider (PR2) and runtime checks (PR3) are
-implemented and unit-tested against loopback fixtures. **No model has been
-downloaded or launched, and no live local critique run has been performed
-yet** — that requires explicit operator approval for the download/build
-step. The default critique route remains the primary direct model until the
+Status: routing + local provider (PR2), runtime checks (PR3), llama.cpp
+build, model download and a verified loopback llama-server (recorded below)
+exist. **No live critique mission and no concurrency benchmark have been
+run yet**; default critique route remains the primary direct model until the
 benchmark (PR6) shows the local reviewer has useful coverage and an
 acceptable false-positive rate.
+
+## Verified runtime record (2026-12-22)
+
+- llama.cpp: commit 20ec61b, built with cmake Release, `GGML_NATIVE=ON`;
+  binary `~/src/llama.cpp/build/bin/llama-server`.
+- Model file: `/home/jake/models/Qwen3.5-0.8B-Unloop-heretic-Q5_K_M.gguf`
+  bytes 592,636,480
+  sha256 `e005d3157c79aef1b7e87e0534f51e14277a92dd2b1d72a1b490825f054ea582`
+- Launch (port 8181 because 8080 is used by Skyvern on this machine):
+
+      ~/src/llama.cpp/build/bin/llama-server \
+        -m ~/models/Qwen3.5-0.8B-Unloop-heretic-Q5_K_M.gguf \
+        -a qwen3.5-0.8b-unloop-heretic-q5_k_m \
+        --host 127.0.0.1 --port 8181 -c 8192 --no-ui --reasoning off
+
+- `runs/check-critique-runtime.ts` against that server:
+  `critique runtime check: OK` — reachable, modelListed true, completion
+  true, latencyMs 137, tokens 23/6, ss binding 127.0.0.1 only
+  (loopbackOnly true), modelFile status verified with the sha256 above.
+- Observed llama-server log: `n_slots = 4`, `n_ctx_slot = 8192` (the server
+  can serve 4 concurrent slots; concurrency beyond that queues).
 
 ## Target model (verified facts)
 
