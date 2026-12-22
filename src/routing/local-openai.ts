@@ -32,6 +32,13 @@ export interface LocalProviderOptions {
   fetch?: typeof fetch;
   /** Awaited after every call (success or failure). A throw fails the call. */
   onCall?: (metric: LocalCallMetric) => void | Promise<void>;
+  /**
+   * Optional strict structured-output payload, e.g.
+   * { type: "json_schema", json_schema: { name, strict: true, schema } }.
+   * Overrides the default { type: "json_object" } when route.local.jsonMode
+   * is enabled. The payload is sent verbatim as `response_format`.
+   */
+  responseFormat?: Record<string, unknown>;
 }
 
 /** Validate a local route at construction so direct literals (not only parseRoutes output) are safe. */
@@ -141,13 +148,18 @@ export function createLocalOpenAIProvider(options: LocalProviderOptions): ModelP
     const onAbort = () => controller.abort();
     request.signal?.addEventListener("abort", onAbort, { once: true });
 
+    const responseFormat: Record<string, unknown> | undefined = options.responseFormat
+      ? options.responseFormat
+      : jsonMode
+        ? { type: "json_object" }
+        : undefined;
     const body: Record<string, unknown> = {
       model,
       messages,
       max_tokens: maxTokens,
       temperature: 0.2,
       stream: false,
-      ...(jsonMode ? { response_format: { type: "json_object" } } : {}),
+      ...(responseFormat ? { response_format: responseFormat } : {}),
     };
 
     try {

@@ -1,0 +1,84 @@
+{
+  "schemaVersion": 1,
+  "runId": "heretic-2b-q6k-c4-gpu-2026-12-22T23-07-44-549Z",
+  "createdAt": "2026-12-22T23:07:44.549Z",
+  "dataset": {
+    "name": "morningstar-critique-calibration",
+    "version": 1
+  },
+  "repoCommit": "calibration-v1",
+  "reviewer": {
+    "id": "heretic-2b-q6k-c4-gpu",
+    "model": "qwen3.5-2b-heretic-q6_k",
+    "routeBackend": "local",
+    "evidenceKind": "live",
+    "concurrency": 4,
+    "timeoutMs": 120000,
+    "contextMode": "forge-role-packs",
+    "notes": [
+      "Qwen3.5-2B-heretic Q6_K on RADV Vulkan0 (Radeon 890M), strict json_schema with fixture citation enum, unified KV -kvu, --device Vulkan0, quarantine min=1"
+    ]
+  },
+  "metrics": {
+    "cases": 2,
+    "truePositives": 3,
+    "falsePositives": 75,
+    "falseNegatives": 0,
+    "precision": 0.0385,
+    "recall": 1,
+    "falsePositiveRate": 0.9615,
+    "verdictAccuracy": 1,
+    "quorumCompletion": 1,
+    "schemaValidity": 1,
+    "classifications": {
+      "CONFIRMED": 0,
+      "SUPPORTED": 83,
+      "HYPOTHESIS": 1,
+      "CONTRADICTED": 0,
+      "UNVERIFIABLE": 0
+    }
+  },
+  "baselineArmId": null,
+  "promotion": {
+    "decision": "hold",
+    "eligible": false,
+    "reasons": [
+      "precision 0.0385 < required 0.6",
+      "falsePositiveRate 0.9615 > allowed 0.25"
+    ],
+    "thresholds": {
+      "minCases": 2,
+      "minPrecision": 0.6,
+      "minRecall": 0.6,
+      "maxFalsePositiveRate": 0.25,
+      "minQuorumCompletion": 0.95,
+      "minSchemaValidity": 0.95,
+      "maxBaselineDrop": 0.05
+    },
+    "baselineArmId": null
+  },
+  "cases": [
+    {
+      "caseId": "budget-reservation-reset",
+      "truePositives": 2,
+      "falsePositives": 39,
+      "falseNegatives": 0,
+      "precision": 0.0488,
+      "recall": 1,
+      "verdictAccuracy": 1,
+      "critiquesReceived": 8,
+      "critiqueFailures": 0
+    },
+    {
+      "caseId": "scheduler-boolean-flag-race",
+      "truePositives": 1,
+      "falsePositives": 36,
+      "falseNegatives": 0,
+      "precision": 0.027,
+      "recall": 1,
+      "verdictAccuracy": 1,
+      "critiquesReceived": 8,
+      "critiqueFailures": 0
+    }
+  ]
+}

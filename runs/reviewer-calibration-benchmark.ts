@@ -22,8 +22,9 @@
  * scripted/non-local evidence kinds are refused. Never downloads or launches a
  * model.
  */
-import { Forge, CodebaseStore } from "../src/forge/index.ts";
+import { Forge, CodebaseStore, collectRepositoryFiles } from "../src/forge/index.ts";
 import { loadLabelledDataset, runReviewerBenchmark, type ReviewerArm } from "../src/lab/critique-benchmark.ts";
+import { buildCritiqueResponseFormat, critiqueSchemaCitationCount } from "../src/lab/critique-schema.ts";
 import { buildCalibrationRecord, CalibrationStore, makeRunId } from "../src/lab/reviewer-calibration.ts";
 import { DEFAULT_ROUTES, type RoutePolicy, type RouteSet } from "../src/routing/model-routing.ts";
 import { SafetyBroker } from "../src/safety/broker.ts";
@@ -53,6 +54,15 @@ const dataset = await loadLabelledDataset(datasetPath);
 const forge = Forge.open(repoRoot, { store: CodebaseStore.openInMemory() });
 try {
   await forge.index({ commit: "calibration-v1" });
+  // Strict JSON-schema enforcement with dynamic repository-file enum: the
+  // local model physically cannot emit a citation outside the case repo.
+  const collected = await collectRepositoryFiles(repoRoot, { maxFiles: 500 });
+  const allowedCitations = collected.files.map((f) => f.path);
+  const responseFormat = buildCritiqueResponseFormat({ allowedCitations });
+  const schemaInfo = {
+    type: "json_schema" as const, strict: true as const,
+    citationEnum: critiqueSchemaCitationCount({ allowedCitations }),
+  };
   const stubProvider = {
     id: "calibration-unused-direct", supports: ["text"], honorsMaxOutputTokens: true, billing: "paid",
     generate: async () => { throw new Error("direct provider is not called by local calibration arms"); },
@@ -73,6 +83,7 @@ try {
     const broker = new SafetyBroker({ maxTokens: 50_000_000, maxUsd: 100, maxRpm: 600 });
     const evolution = createBrokeredEvolution({
       broker, provider: stubProvider, cwd: repoRoot, routes, directModel: DEFAULT_ROUTES.proposal.model,
+      localResponseFormat: responseFormat as unknown as Record<string, unknown>,
     });
     return {
       id: cfg.id,
@@ -99,6 +110,7 @@ try {
     summary.push({
       armId: arm.arm.id, model: arm.arm.model, concurrency: arm.arm.concurrency, evidenceKind: arm.arm.evidenceKind,
       file,
+      responseFormat: schemaInfo,
       metrics: {
         precision: arm.aggregate.precision, recall: arm.aggregate.recall, falsePositiveRate: arm.aggregate.falsePositiveRate,
         verdictAccuracy: arm.aggregate.verdictAccuracy, quorumCompletion: arm.aggregate.quorumCompletion,

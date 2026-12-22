@@ -26,12 +26,23 @@ import { createBrokeredEvolution } from "../src/lab/brokered-evolution.ts";
 import { runBoundedPool } from "../src/lab/critique-scheduler.ts";
 import { summarizeBench, pickBestOperatingPoint, type CritiqueBenchSample, type BenchSummary } from "../src/lab/critique-bench.ts";
 import { OMEGA_ROLES, type OmegaProposal } from "../src/lab/evolution-rounds.ts";
+import { buildCritiqueResponseFormat, critiqueSchemaCitationCount } from "../src/lab/critique-schema.ts";
+import { collectRepositoryFiles } from "../src/forge/index.ts";
 
 const concurrencyList = (process.env.NIGHT_SHIFT_BENCH_CONCURRENCY ?? "1,4,5,8")
   .split(",").map((s) => Number(s.trim())).filter((n) => Number.isSafeInteger(n) && n >= 1 && n <= 16);
 if (concurrencyList.length === 0) throw new Error("NIGHT_SHIFT_BENCH_CONCURRENCY has no valid entries");
 const timeoutMs = Number(process.env.NIGHT_SHIFT_BENCH_TIMEOUT_MS ?? 60_000);
 const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+const schemaEnabled = process.env.NIGHT_SHIFT_BENCH_SCHEMA === "1";
+let localResponseFormat: Record<string, unknown> | undefined;
+let schemaInfo: Record<string, unknown> | null = null;
+if (schemaEnabled) {
+  const collected = await collectRepositoryFiles(process.cwd(), { maxFiles: 300 });
+  const allowedCitations = collected.files.map((f) => f.path);
+  localResponseFormat = buildCritiqueResponseFormat({ allowedCitations }) as unknown as Record<string, unknown>;
+  schemaInfo = { type: "json_schema", strict: true, citationEnum: critiqueSchemaCitationCount({ allowedCitations }) };
+}
 const routes = loadRoutes();
 const needsDirect = routes.proposal.backend === "direct" || routes.synthesis.backend === "direct";
 const directModel = process.env.OMEGA_MODEL ?? routes.proposal.model;
@@ -95,6 +106,7 @@ for (const concurrency of concurrencyList) {
     routes,
     ...(needsDirect ? { directModel } : {}),
     localFetch: countingFetch,
+    ...(localResponseFormat ? { localResponseFormat } : {}),
     onLocalCall: (m) => {
       metrics.set(m.agentId, { promptTokens: m.promptTokens, completionTokens: m.completionTokens, durationMs: m.durationMs, outcome: m.outcome });
     },
@@ -152,5 +164,5 @@ for (const concurrency of concurrencyList) {
 
 const best = pickBestOperatingPoint(summaries);
 const outPath = process.env.NIGHT_SHIFT_BENCH_OUT ?? `runs/critique-concurrency-bench-${stamp}.json`;
-await writeFile(outPath, JSON.stringify({ stamp, routesCritique: { backend: routes.critique.backend, model: routes.critique.model, maxOutputTokens: routes.critique.maxOutputTokens, local: routes.critique.local ?? null }, summaries, samplesByConcurrency, bestConcurrency: best?.concurrency ?? null }, null, 2));
+await writeFile(outPath, JSON.stringify({ stamp, responseFormat: schemaInfo ?? "json_object (schema flag off)", routesCritique: { backend: routes.critique.backend, model: routes.critique.model, maxOutputTokens: routes.critique.maxOutputTokens, local: routes.critique.local ?? null }, summaries, samplesByConcurrency, bestConcurrency: best?.concurrency ?? null }, null, 2));
 console.log(JSON.stringify({ outPath, bestConcurrency: best?.concurrency ?? null, note: "measured live; no estimates" }));
