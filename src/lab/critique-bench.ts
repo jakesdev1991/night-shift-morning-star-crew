@@ -106,9 +106,9 @@ export function summarizeBench(samples: CritiqueBenchSample[], meta: BenchMeta):
 export function pickBestOperatingPoint(summaries: BenchSummary[]): BenchSummary | null {
   const eligible = summaries.filter((s) => s.quorumComplete && s.totalJobs > 0);
   if (eligible.length === 0) return null;
-  return eligible.reduce((best, s) => {
+  return eligible.slice(1).reduce((best, s) => {
     if (s.cycleDurationMs < best.cycleDurationMs) return s;
     if (s.cycleDurationMs === best.cycleDurationMs && s.latencyMs.p95 < best.latencyMs.p95) return s;
     return best;
-  });
+  }, eligible[0]);
 }

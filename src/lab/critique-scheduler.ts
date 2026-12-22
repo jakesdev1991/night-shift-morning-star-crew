@@ -113,12 +113,7 @@ export async function runBoundedPool<T>(jobs: ScheduledJob<T>[], options: PoolOp
     }, options.timeoutMs);
     if (options.signal?.aborted) controller.abort();
 
-    let jobPromise: Promise<T>;
-    try {
-      jobPromise = Promise.resolve().then(() => job.run(controller.signal));
-    } catch (error) {
-      jobPromise = Promise.reject(error);
-    }
+    const jobPromise: Promise<T> = Promise.resolve().then(() => job.run(controller.signal));
     // Track actual settlement independently from the race.
     jobPromise.then(() => { jobDone = true; resolveSettled(); }, () => { jobDone = true; resolveSettled(); });
 
