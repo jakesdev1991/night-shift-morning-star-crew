@@ -26,7 +26,7 @@ function makeDeps(overrides: Partial<EvolutionRoundsDeps> = {}): EvolutionRounds
     critique: async () => ({
       weaknesses: ["thin on rollback"],
       missingConsiderations: ["no metering note"],
-      citations: ["src/persistence/checkpoints.ts"],
+      citations: ["src/lab/evolution-rounds.ts"],
       verdict: "challenge",
     }),
     synthesize: async (proposals) => ({
@@ -34,6 +34,7 @@ function makeDeps(overrides: Partial<EvolutionRoundsDeps> = {}): EvolutionRounds
         { kind: "standalone", description: "architect alone", parentProposalIds: ["proposal-architect"], retained: ["a"], discarded: [], combined: [], rationale: "cleanest single design" },
         { kind: "synthesized", description: "combined", parentProposalIds: proposals.map((p) => p.id), retained: ["a", "b"], discarded: ["c"], combined: ["a+b"], rationale: "combines strengths" },
         { kind: "minimal-risk", description: "smallest", parentProposalIds: ["proposal-simplicity"], retained: ["a"], discarded: ["b"], combined: [], rationale: "least blast radius" },
+        { kind: "high-impact", description: "highest impact", parentProposalIds: ["proposal-performance"], retained: ["a"], discarded: [], combined: ["a+b"], rationale: "largest measured upside" },
       ],
       originals: proposals,
     }),
@@ -47,7 +48,7 @@ test("full round flow: 5 proposals, 20 critiques, synthesis preserved, tournamen
   assert.equal(result.proposals.length, OMEGA_ROLES.length);
   assert.equal(result.critiques.length, OMEGA_ROLES.length * (OMEGA_ROLES.length - 1));
   assert.equal(result.synthesis.originals.length, OMEGA_ROLES.length);
-  assert.equal(result.synthesis.variants.length, 3);
+  assert.equal(result.synthesis.variants.length, 4);
   assert.equal(result.tournament.status, "selected");
   assert.ok(result.tournament.winnerId, "a gate-passing candidate must win");
 });
@@ -70,14 +71,14 @@ test("bare-symbol citations are dropped, not fatal, when file citations back the
     critique: async () => ({
       weaknesses: ["thin on rollback"],
       missingConsiderations: [],
-      citations: ["src/persistence/checkpoints.ts", "appendNow", "RunLog.append"],
+      citations: ["src/lab/evolution-rounds.ts", "appendNow", "RunLog.append"],
       verdict: "challenge",
     }),
     onEvent: (type, data) => { events.push({ type, data }); },
   });
   const result = await runOmegaEvolution(deps);
   assert.equal(result.critiques.length, 20);
-  for (const c of result.critiques) assert.deepEqual(c.citations, ["src/persistence/checkpoints.ts"]);
+  for (const c of result.critiques) assert.deepEqual(c.citations, ["src/lab/evolution-rounds.ts"]);
   assert.equal(events.filter((e) => e.type === "evolution.citation_dropped").length, 20);
 });
 
