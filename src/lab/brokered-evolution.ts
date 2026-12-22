@@ -299,6 +299,9 @@ export function createBrokeredEvolution(options: {
         model: { proposal: proposalProvider, critique: critiqueProvider, synthesis: synthProvider }[stage].id,
         tools: [],
         handoffs: [],
+        // Bound reasoning burn; the JSON answer is short and the context
+        // is already curated. Unbounded reasoning truncated live runs.
+        reasoningEffort: "low",
         description: instructions.slice(0, 200),
       });
     const proposalAgents = OMEGA_ROLES.map((role) =>
