@@ -37,6 +37,13 @@ export function createEchoProvider(): ModelProvider {
   return echoModel("echo");
 }
 
+/** Reasoning-model first byte routinely exceeds the Omega 60s default live. */
+export const DEFAULT_FIRST_BYTE_TIMEOUT_MS = "240000";
+export function firstByteTimeoutMs(env: NodeJS.ProcessEnv): string {
+  const raw = env.OMEGA_MODEL_FIRST_BYTE_TIMEOUT_MS?.trim();
+  return raw && /^\d+$/.test(raw) ? raw : DEFAULT_FIRST_BYTE_TIMEOUT_MS;
+}
+
 /** NVIDIA NIM only. The model must be explicitly listed in NIGHT_SHIFT_ALLOWED_MODELS. */
 export function createGatewayProvider(env: NodeJS.ProcessEnv = process.env): ModelProvider {
   let endpoint: URL;
@@ -58,6 +65,7 @@ export function createGatewayProvider(env: NodeJS.ProcessEnv = process.env): Mod
     OMEGA_MODEL_PROVIDER_ID: "nvidia-nim",
     OMEGA_MODEL: model,
     OMEGA_MODEL_BASE_URL: endpoint.toString().replace(/\/$/, ""),
+    OMEGA_MODEL_FIRST_BYTE_TIMEOUT_MS: firstByteTimeoutMs(env),
     OMEGA_MODEL_API_KEY: apiKey,
   };
   return gatewayModel({ env: providerEnv });
