@@ -23,7 +23,7 @@ export const OMEGA_ROLE_BRIEFS: Record<OmegaRole, string> = {
 };
 
 export const PEER_REVIEW_BRIEF =
-  "Critique the proposal as a hostile but fair reviewer. Every technical claim MUST cite a file, symbol, or test name. List weaknesses, missing considerations, and a verdict: support, challenge, or reject. Uncited criticism is rejected by the orchestrator.";
+  "Critique the proposal as a hostile but fair reviewer. Every technical claim MUST cite a file path (for example src/evidence/run-log.ts or tests/run-log.test.ts); bare symbol names without a file path are dropped by the orchestrator, and a critique with no file-path citation is rejected. List weaknesses, missing considerations, and a verdict: support, challenge, or reject. Uncited criticism is rejected by the orchestrator.";
 
 export const SYNTHESIS_BRIEF =
   "Synthesize the proposals and critiques into four variants: (1) best standalone design, (2) best synthesized combination, (3) minimal-risk variant, (4) high-impact variant. Preserve the original proposals verbatim. For each variant state what was retained, discarded, and combined, and why. Explain what was rejected and why.";

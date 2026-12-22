@@ -64,6 +64,35 @@ test("critiques without citations are rejected", async () => {
   await assert.rejects(() => runOmegaEvolution(deps), /without citations/);
 });
 
+test("bare-symbol citations are dropped, not fatal, when file citations back the claims", async () => {
+  const events: Array<{ type: string; data: Record<string, unknown> }> = [];
+  const deps = makeDeps({
+    critique: async () => ({
+      weaknesses: ["thin on rollback"],
+      missingConsiderations: [],
+      citations: ["src/persistence/checkpoints.ts", "appendNow", "RunLog.append"],
+      verdict: "challenge",
+    }),
+    onEvent: (type, data) => { events.push({ type, data }); },
+  });
+  const result = await runOmegaEvolution(deps);
+  assert.equal(result.critiques.length, 20);
+  for (const c of result.critiques) assert.deepEqual(c.citations, ["src/persistence/checkpoints.ts"]);
+  assert.equal(events.filter((e) => e.type === "evolution.citation_dropped").length, 20);
+});
+
+test("critiques with only bare-symbol citations are rejected", async () => {
+  const deps = makeDeps({
+    critique: async () => ({
+      weaknesses: ["thin on rollback"],
+      missingConsiderations: [],
+      citations: ["appendNow", "verifyRunLog"],
+      verdict: "reject",
+    }),
+  });
+  await assert.rejects(() => runOmegaEvolution(deps), /without citations \(no verifiable file\/test citation/);
+});
+
 test("tournament gates decide, not the models: all-failing evaluation yields no winner", async () => {
   const deps = makeDeps({
     evaluate: async () => ({
