@@ -20,7 +20,15 @@ const isFailure = (t: string): boolean =>
 
 /** Summarize an append-only run log into the honest morning report. Unknowns stay visible as failures. */
 export async function morningReportFromRunLog(logPath: string, options: RunReportOptions): Promise<string> {
-  const events = await readRunLog(logPath);
+  // A malformed or unreadable log must still produce a report that fails
+  // closed: the integrity check below marks it INVALID and no event-derived
+  // success is ever shown.
+  let events: RunEvent[] = [];
+  try {
+    events = await readRunLog(logPath);
+  } catch {
+    events = [];
+  }
   const completed: string[] = [];
   const failed: string[] = [];
   const notes: string[] = [];
@@ -47,7 +55,13 @@ export async function morningReportFromRunLog(logPath: string, options: RunRepor
   if (retries) notes.push(`${retries} proposal retry${retries === 1 ? "" : "ies"} recorded`);
   const verification = await verifyRunLog(logPath);
   notes.push(`run log integrity: ${verification.valid ? "VALID" : `INVALID (${verification.errors.join("; ")})`}, ${verification.events} events`);
-  if (events.length === 0) failed.push("run log empty: nothing was recorded");
+  if (!verification.valid) {
+    // Never present events from a broken chain as completed work. Keep the
+    // raw failure visible, but downgrade all event-derived successes.
+    completed.length = 0;
+    failed.unshift(`run log integrity failure: ${verification.errors.join("; ")}`);
+  }
+  if (events.length === 0 && verification.valid) failed.push("run log empty: nothing was recorded");
   const input: MorningReportInput = {
     runStartedAt: events[0]?.at ?? "unknown",
     runEndedAt: events[events.length - 1]?.at ?? "unknown",

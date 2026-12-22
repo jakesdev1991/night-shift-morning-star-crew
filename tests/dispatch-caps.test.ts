@@ -7,6 +7,10 @@ import { createBrokeredEvolution, DEFAULT_DISPATCH_CAPS } from "../src/lab/broke
 import { parseRoutes } from "../src/routing/model-routing.ts";
 import { runEvolutionMission } from "../src/lab/mission.ts";
 import { buildCodeIntelligence } from "../src/intelligence/index-manager.ts";
+import { RunLog } from "../src/evidence/run-log.ts";
+import { fourVariants, repoFixture } from "./fixtures.ts";
+
+const fixtureRoot = await repoFixture();
 
 const echoRoutes = parseRoutes(JSON.stringify({
   proposal: { backend: "direct", model: "echo", account: "default", maxOutputTokens: 1500, reason: "test double", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
@@ -78,6 +82,8 @@ test("invalid dispatch caps are rejected at construction", () => {
 
 test("native mission context always carries the goal, even with empty recall", async () => {
   const contexts: string[] = [];
+  const dir = await mkdtemp(join(tmpdir(), "mission-goal-"));
+  const runLog = new RunLog(join(dir, "run.jsonl"), "mission-goal");
   const canned = {
     propose: async (_role: string, context: string) => {
       contexts.push(context);
@@ -85,7 +91,7 @@ test("native mission context always carries the goal, even with empty recall", a
     },
     critique: async () => ({ weaknesses: [], missingConsiderations: [], citations: ["src/b.ts"], verdict: "support" as const }),
     synthesize: async (proposals: Array<{ id: string }>) => ({
-      variants: [{ kind: "synthesized" as const, description: "c", parentProposalIds: proposals.map((p) => p.id), retained: [], discarded: [], combined: [], rationale: "r" }],
+      variants: fourVariants(proposals),
       originals: proposals as never,
     }),
   };
@@ -99,6 +105,8 @@ test("native mission context always carries the goal, even with empty recall", a
       scores: { maintainability: 0, simplicity: 0, impact: 0 },
     }),
     maxCandidates: 2,
+    repoRoot: fixtureRoot,
+    runLog,
     native: canned as never,
   });
   assert.ok(result.evolution);
@@ -113,6 +121,7 @@ test("intelligence wiring adds symbol context for goal symbols", async () => {
   const dir = await mkdtemp(join(tmpdir(), "mission-intel-"));
   await mkdir(join(dir, "src"), { recursive: true });
   await writeFile(join(dir, "src", "run-log.ts"), "export function verifyRunLog(path: string): boolean {\n  return path.length > 0;\n}\n");
+  const runLog = new RunLog(join(dir, "run.jsonl"), "mission-intel");
   const intelligence = await buildCodeIntelligence(dir);
   let seen = "";
   const canned = {
@@ -132,6 +141,7 @@ test("intelligence wiring adds symbol context for goal symbols", async () => {
       maxCandidates: 2,
       intelligence,
       repoRoot: dir,
+      runLog,
       native: canned as never,
     }),
     /insufficient proposals/,

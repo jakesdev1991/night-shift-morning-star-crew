@@ -9,6 +9,22 @@ import { runOmegaEvolution, type EvolutionRoundsDeps, type EvolutionRoundsResult
 
 export interface MissionRun { context: Array<{ record: MemoryRecord; similarity: number }>; tournament: LabResult; decision: DeciderChoice | null; evolution?: EvolutionRoundsResult }
 
+/**
+ * Native evolution cannot run without a durable run log and an explicit
+ * repository root: the audit chain is the evidence of record and citations
+ * are verified against the supplied snapshot, never process.cwd().
+ * Resolved before any memory recall or model call so a misconfigured
+ * caller fails cheaply.
+ */
+function requireNativeAudit(options: { native?: unknown; runLog?: RunLog; repoRoot?: string }): { runLog: RunLog; repoRoot: string } | null {
+  if (!options.native) return null;
+  if (!options.runLog) throw new Error("native evolution requires a durable run log; refusing to run unaudited");
+  if (typeof options.repoRoot !== "string" || !options.repoRoot.trim()) {
+    throw new Error("native evolution requires an explicit repoRoot; citations are verified against it");
+  }
+  return { runLog: options.runLog, repoRoot: options.repoRoot };
+}
+
 const SYMBOL_TOKEN = /\b[A-Za-z_][A-Za-z0-9_]{2,}\b/g;
 
 /** File paths named in the goal are the strongest context signal. */
@@ -70,6 +86,7 @@ export async function runEvolutionMission(options: {
   settle?: () => Promise<{ drained: boolean; openReservations: number }>;
 }): Promise<MissionRun> {
   let settleDone = false;
+  const nativeAudit = requireNativeAudit(options);
   const settle = async () => {
     if (settleDone || !options.settle) return;
     settleDone = true;
@@ -113,26 +130,27 @@ export async function runEvolutionMission(options: {
     }
   }
 
-  if (options.native) {
+  if (options.native && nativeAudit) {
     try {
     // The goal is always first in native context. Recall may be empty and
     // symbol context is optional; without this the roles correctly decline
     // for lack of a mission (proven live 2026-12-22: 5/5 declines).
     const goalText = `MISSION GOAL: ${options.mission.goal}\nBase commit: ${options.mission.baseCommit}\nPropose concrete changes to named files, or decline explicitly if nothing is worth changing.`;
     const contextText = [goalText, ...context.map((entry) => entry.record.text)].join("\n\n").slice(0, 30_000);
-    await options.runLog?.append("mission.evolution.start", { roles: 5 });
+    await nativeAudit.runLog.append("mission.evolution.start", { roles: 5 });
     const evolution = await runOmegaEvolution({
       mission: options.mission,
       context: contextText,
+      repoRoot: nativeAudit.repoRoot,
       propose: options.native.propose,
       critique: options.native.critique,
       synthesize: options.native.synthesize,
       evaluate: options.native.evaluate ?? options.evaluate,
       maxCandidates: options.maxCandidates,
-      onEvent: options.runLog ? async (type, data) => { await options.runLog!.append(type, data); } : undefined,
+      onEvent: async (type, data) => { await nativeAudit.runLog.append(type, data); },
     });
     const tournament = evolution.tournament;
-    await options.runLog?.append("mission.tournament", { status: tournament.status, winner: tournament.winnerId, decisions: tournament.candidates.map((c) => `${c.candidate.id}:${c.decision}`) });
+    await nativeAudit.runLog.append("mission.tournament", { status: tournament.status, winner: tournament.winnerId, decisions: tournament.candidates.map((c) => `${c.candidate.id}:${c.decision}`) });
     const decision = options.decider ? await options.decider.choose(tournament, options.signal) : null;
     if (decision && !tournament.candidates.some((entry) => entry.decision === "eligible" && entry.candidate.id === decision.candidateId)) {
       throw new Error("decider selected an ineligible candidate");
