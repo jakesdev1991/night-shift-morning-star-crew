@@ -15,8 +15,13 @@ const baseCommit = (await sh("git", ["rev-parse", "HEAD"])).stdout.trim();
 
 const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 const logPath = "runs/smoke-" + stamp + ".jsonl";
-const broker = SafetyBroker.fromEnv();
 const runLog = new RunLog(logPath, "smoke-" + stamp);
+const broker = SafetyBroker.fromEnv(process.env, {
+  // Every settlement (reserved vs actual, including overages) is durable evidence.
+  onSettle: async (r) => {
+    await runLog.append(r.overage ? "route.usage_overage" : "route.settled", r as unknown as Record<string, unknown>);
+  },
+});
 const started = new Date().toISOString();
 await runLog.append("smoke.start", { summary: "supervised live smoke, native Omega evolution, no Tirion", model: process.env.OMEGA_MODEL });
 let outcome = "unknown";

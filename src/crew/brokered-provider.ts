@@ -89,30 +89,48 @@ export interface BrokeredProviderOptions {
   maxOutputTokens?: number;
 }
 
-function messageTextLength(request: ModelRequest): number {
-  let chars = 0;
+const PER_MESSAGE_OVERHEAD_TOKENS = 8;
+const REQUEST_OVERHEAD_TOKENS = 8;
+
+function messageBytes(request: ModelRequest): number {
+  let bytes = 0;
   for (const message of request.messages) {
+    bytes += Buffer.byteLength(message.role, "utf8");
+    if (typeof message.name === "string") bytes += Buffer.byteLength(message.name, "utf8");
     if (typeof message.content === "string") {
-      chars += message.content.length;
+      bytes += Buffer.byteLength(message.content, "utf8");
     } else {
       for (const part of message.content) {
-        if (part.type === "text") chars += part.text.length;
+        bytes += part.type === "text"
+          ? Buffer.byteLength(part.text, "utf8")
+          : Buffer.byteLength(JSON.stringify(part), "utf8");
       }
     }
     if (message.toolCalls) {
-      for (const call of message.toolCalls) chars += JSON.stringify(call.arguments).length;
+      for (const call of message.toolCalls) {
+        bytes += Buffer.byteLength(JSON.stringify(call.arguments ?? {}), "utf8");
+        bytes += Buffer.byteLength(call.name ?? "", "utf8");
+      }
     }
   }
-  return chars;
+  return bytes;
 }
 
-/** Rough input-token estimate: ~4 chars per token, plus tool schemas. */
+/**
+ * Conservative input-token reservation. Every supported provider tokenizes
+ * at the byte level (BPE with byte fallback), where each token covers at
+ * least one UTF-8 byte. The UTF-8 byte length of every message, tool schema
+ * and tool-call argument, plus per-message framing overhead, is therefore an
+ * upper bound rather than the previous 4-chars-per-token point estimate.
+ *
+ * It deliberately over-reserves ASCII prose; the broker still commits the
+ * provider's actual reported usage, so the reservation only bounds the
+ * spend admitted at dispatch time.
+ */
 export function estimateRequestTokens(request: ModelRequest): number {
-  const toolChars = request.tools.reduce((sum, t) => sum + JSON.stringify(t).length, 0);
-  // A 2x safety factor counters the rough char/token heuristic. This is
-  // still an estimate, so production spend limits must also be set at the
-  // provider account / gateway when available.
-  return Math.max(1, Math.ceil(((messageTextLength(request) + toolChars) / 4) * 2));
+  const toolBytes = request.tools.reduce((sum, t) => sum + Buffer.byteLength(JSON.stringify(t), "utf8"), 0);
+  const framing = request.messages.length * PER_MESSAGE_OVERHEAD_TOKENS + REQUEST_OVERHEAD_TOKENS;
+  return Math.max(1, messageBytes(request) + toolBytes + framing);
 }
 
 function validTokenCount(value: unknown): value is number {
@@ -121,7 +139,10 @@ function validTokenCount(value: unknown): value is number {
 
 function responseTokens(response: ModelResponse, fallback: number): number {
   const usage = response.usage;
-  if (validTokenCount(usage?.totalTokens)) return usage.totalTokens;
+  // A zero total for a returned response is not credible usage: charging it
+  // would silently undercharge the call. Treat it as missing and fall back
+  // to the reservation or any positive reported component.
+  if (validTokenCount(usage?.totalTokens) && usage.totalTokens > 0) return usage.totalTokens;
   // Partial usage is not a total: charging only the reported component can
   // silently discard the input or output cost. Retain at least the full
   // reservation when the provider does not supply both components.
@@ -131,7 +152,7 @@ function responseTokens(response: ModelResponse, fallback: number): number {
   if (validTokenCount(input) && validTokenCount(output) &&
       (reasoning === undefined || validTokenCount(reasoning))) {
     const total = input + output + (reasoning ?? 0);
-    if (Number.isSafeInteger(total)) return total;
+    if (Number.isSafeInteger(total) && total > 0) return total;
   }
   // Preserve any valid reported components even when their sum exceeds the
   // estimate. Ignore an overflowing sum rather than passing unsafe actuals.
@@ -161,7 +182,7 @@ function responseUsd(
     const reasoning = usage?.reasoningTokens;
     const complete = validTokenCount(input) && validTokenCount(output) &&
       (reasoning === undefined || validTokenCount(reasoning));
-    if (complete) {
+    if (complete && input + output + (reasoning ?? 0) > 0) {
       return input * pricing.inputUsdPerToken + output * pricing.outputUsdPerToken +
         (reasoning ?? 0) * pricing.reasoningUsdPerToken;
     }
