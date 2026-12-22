@@ -214,7 +214,7 @@ export class Forge {
           file,
           directImporters: traced.directImporters.map((d) => `${d.fromFile}${d.resolution === "static" ? "" : ` [${d.resolution}]`}`),
           transitiveImporters: traced.transitiveImporters.map((t) => `${t.file} (depth ${t.depth})`),
-          affectedTests: [...affectedTests].sort(),
+          affectedTests: [...affectedTests].sort((a, b) => a.localeCompare(b)),
           symbols: traced.symbols.length,
         });
       }

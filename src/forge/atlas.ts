@@ -230,12 +230,12 @@ export function buildAtlas(root: string, commit: string, collected: CollectResul
     languages,
     kinds,
     modules: [...modules.entries()]
-      .map(([name, mod]) => ({ name, files: mod.files, languages: [...mod.languages].sort(), entryFiles: mod.entryFiles.sort() }))
+      .map(([name, mod]) => ({ name, files: mod.files, languages: [...mod.languages].sort((a, b) => a.localeCompare(b)), entryFiles: mod.entryFiles.sort((a, b) => a.localeCompare(b)) }))
       .sort((a, b) => a.name.localeCompare(b.name)),
-    manifests: manifests.sort(),
-    entryPoints: [...new Set(entryPoints)].sort(),
-    testFiles: testFiles.sort(),
-    docs: docs.sort(),
+    manifests: manifests.sort((a, b) => a.localeCompare(b)),
+    entryPoints: [...new Set(entryPoints)].sort((a, b) => a.localeCompare(b)),
+    testFiles: testFiles.sort((a, b) => a.localeCompare(b)),
+    docs: docs.sort((a, b) => a.localeCompare(b)),
     skipped: collected.skipped,
   };
 }
