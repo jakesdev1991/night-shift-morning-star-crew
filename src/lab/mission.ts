@@ -60,7 +60,7 @@ export async function runEvolutionMission(options: {
       await options.runLog?.append("mission.settle_failed", { error: error instanceof Error ? error.message : String(error) });
     }
   };
-  await options.runLog?.append("mission.start", { kind: options.mission.kind, baseCommit: options.mission.baseCommit });
+  await options.runLog?.append("mission.start", { kind: options.mission.kind, goal: options.mission.goal, baseCommit: options.mission.baseCommit });
   try {
     return await runMission();
   } catch (error) {
@@ -94,7 +94,11 @@ export async function runEvolutionMission(options: {
 
   if (options.native) {
     try {
-    const contextText = context.map((entry) => entry.record.text).join("\n\n").slice(0, 30_000);
+    // The goal is always first in native context. Recall may be empty and
+    // symbol context is optional; without this the roles correctly decline
+    // for lack of a mission (proven live 2026-12-22: 5/5 declines).
+    const goalText = `MISSION GOAL: ${options.mission.goal}\nBase commit: ${options.mission.baseCommit}\nPropose concrete changes to named files, or decline explicitly if nothing is worth changing.`;
+    const contextText = [goalText, ...context.map((entry) => entry.record.text)].join("\n\n").slice(0, 30_000);
     await options.runLog?.append("mission.evolution.start", { roles: 5 });
     const evolution = await runOmegaEvolution({
       mission: options.mission,

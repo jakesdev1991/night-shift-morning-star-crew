@@ -1,0 +1,149 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createBrokeredEvolution, DEFAULT_DISPATCH_CAPS } from "../src/lab/brokered-evolution.ts";
+import { parseRoutes } from "../src/routing/model-routing.ts";
+import { runEvolutionMission } from "../src/lab/mission.ts";
+import { buildCodeIntelligence } from "../src/intelligence/index-manager.ts";
+
+const echoRoutes = parseRoutes(JSON.stringify({
+  proposal: { backend: "direct", model: "echo", account: "default", maxOutputTokens: 1500, reason: "test double", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
+  critique: { backend: "direct", model: "echo", account: "default", maxOutputTokens: 700, reason: "test double", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
+  synthesis: { backend: "direct", model: "echo", account: "default", maxOutputTokens: 2048, reason: "test double", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
+}));
+
+const proposalJson = JSON.stringify({
+  summary: "s",
+  changes: [{ path: "src/b.ts", description: "d" }],
+  risks: [],
+  evidenceRefs: ["src/b.ts"],
+});
+
+function fakeEvolution(dispatchCaps: Parameters<typeof createBrokeredEvolution>[0]["dispatchCaps"]) {
+  let calls = 0;
+  const events: Array<Record<string, unknown>> = [];
+  const evo = createBrokeredEvolution({
+    broker: { run: async (_e: unknown, fn: () => Promise<{ result: unknown }>) => (await fn()).result } as never,
+    provider: {
+      id: "echo",
+      supports: ["text"],
+      honorsMaxOutputTokens: true,
+      generate: async () => {
+        calls += 1;
+        return { content: proposalJson, usage: { totalTokens: 10 } };
+      },
+    } as never,
+    cwd: ".",
+    directModel: "echo",
+    routes: echoRoutes,
+    dispatchCaps,
+    onDispatch: (d) => { events.push(d as unknown as Record<string, unknown>); },
+  });
+  return { evo, events, calls: () => calls };
+}
+
+test("per-role dispatch cap fails closed before the provider is called again", async () => {
+  const { evo, events, calls } = fakeEvolution({ perRole: { proposal: 1 } });
+  const first = await evo.propose("architect", "ctx");
+  assert.equal(first.summary, "s");
+  assert.equal(calls(), 1);
+  await assert.rejects(() => evo.propose("architect", "ctx"), /dispatch cap exceeded/);
+  assert.equal(calls(), 1, "capped call must never reach the provider");
+  const capEvent = events.find((e) => e.outcome === "error" && String(e.error).includes("dispatch cap"));
+  assert.ok(capEvent, "cap refusal must be recorded as dispatch evidence");
+  assert.match(String(capEvent.agentId), /architect/);
+  // A different role still has its own allowance.
+  const other = await evo.propose("performance", "ctx");
+  assert.equal(other.summary, "s");
+  assert.equal(calls(), 2);
+});
+
+test("per-stage dispatch cap bounds the whole stage across roles", async () => {
+  const { evo, calls } = fakeEvolution({ perRole: { proposal: 99 }, perStage: { proposal: 1 } });
+  await evo.propose("architect", "ctx");
+  await assert.rejects(() => evo.propose("performance", "ctx"), /dispatch cap exceeded: stage proposal/);
+  assert.equal(calls(), 1);
+});
+
+test("invalid dispatch caps are rejected at construction", () => {
+  assert.throws(() => fakeEvolution({ perRole: { proposal: 0 } }), /dispatch cap/);
+  assert.throws(() => fakeEvolution({ perStage: { critique: 1.5 } }), /dispatch cap/);
+  assert.ok(DEFAULT_DISPATCH_CAPS.perStage.proposal <= 20);
+  assert.ok(DEFAULT_DISPATCH_CAPS.perRole.proposal <= 4);
+});
+
+test("native mission context always carries the goal, even with empty recall", async () => {
+  const contexts: string[] = [];
+  const canned = {
+    propose: async (_role: string, context: string) => {
+      contexts.push(context);
+      return { summary: "s", changes: [{ path: "src/b.ts", description: "d" }], risks: [], evidenceRefs: ["src/b.ts"] };
+    },
+    critique: async () => ({ weaknesses: [], missingConsiderations: [], citations: ["src/b.ts"], verdict: "support" as const }),
+    synthesize: async (proposals: Array<{ id: string }>) => ({
+      variants: [{ kind: "synthesized" as const, description: "c", parentProposalIds: proposals.map((p) => p.id), retained: [], discarded: [], combined: [], rationale: "r" }],
+      originals: proposals as never,
+    }),
+  };
+  const result = await runEvolutionMission({
+    mission: { kind: "evolution", goal: "Improve verifyRunLog evidence", baseCommit: "abc123" },
+    memory: { recall: async () => [] },
+    plan: async () => { throw new Error("planner must not run in native mode"); },
+    evaluate: async () => ({
+      gates: [{ name: "tests", state: "unknown" as const }, { name: "sonar", state: "unknown" as const }, { name: "review", state: "unknown" as const }],
+      changedPaths: [],
+      scores: { maintainability: 0, simplicity: 0, impact: 0 },
+    }),
+    maxCandidates: 2,
+    native: canned as never,
+  });
+  assert.ok(result.evolution);
+  assert.equal(contexts.length, 5);
+  for (const context of contexts) {
+    assert.match(context, /MISSION GOAL: Improve verifyRunLog evidence/);
+    assert.match(context, /Base commit: abc123/);
+  }
+});
+
+test("intelligence wiring adds symbol context for goal symbols", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "mission-intel-"));
+  await mkdir(join(dir, "src"), { recursive: true });
+  await writeFile(join(dir, "src", "run-log.ts"), "export function verifyRunLog(path: string): boolean {\n  return path.length > 0;\n}\n");
+  const intelligence = await buildCodeIntelligence(dir);
+  let seen = "";
+  const canned = {
+    propose: async (_role: string, context: string) => {
+      seen = context;
+      return { decline: true, summary: "no", changes: [], risks: [], evidenceRefs: [], declined: true, declineReason: "test" };
+    },
+    critique: async () => ({ weaknesses: [], missingConsiderations: [], citations: [], verdict: "support" as const }),
+    synthesize: async () => ({ variants: [], originals: [] }),
+  };
+  await assert.rejects(
+    runEvolutionMission({
+      mission: { kind: "evolution", goal: "Improve verifyRunLog in src/run-log.ts", baseCommit: "abc123" },
+      memory: { recall: async () => [] },
+      plan: async () => [],
+      evaluate: async () => ({ gates: [], changedPaths: [], scores: { maintainability: 0, simplicity: 0, impact: 0 } }),
+      maxCandidates: 2,
+      intelligence,
+      repoRoot: dir,
+      native: canned as never,
+    }),
+    /insufficient proposals/,
+  );
+  assert.match(seen, /MISSION GOAL/);
+  assert.match(seen, /verifyRunLog/);
+});
+
+test("shipped runners wire goal context, intelligence, and dispatch evidence", async () => {
+  for (const runner of ["runs/smoke-runner.ts", "runs/six-hour-runner.ts"]) {
+    const source = await readFile(new URL(`../${runner}`, import.meta.url), "utf8");
+    assert.match(source, /buildCodeIntelligence/, `${runner} must build code intelligence`);
+    assert.match(source, /intelligence,/, `${runner} must pass intelligence to the mission`);
+    assert.match(source, /repoRoot: process\.cwd\(\)/, `${runner} must pass repoRoot`);
+    assert.match(source, /onDispatch/, `${runner} must record dispatch evidence`);
+  }
+});
