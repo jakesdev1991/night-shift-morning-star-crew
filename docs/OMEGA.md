@@ -17,13 +17,13 @@ only a broker-wrapped provider; the crew never relies on Omega's
 
 `run_tests` returns bounded diagnostics instead of hiding failures.
 `capture_diff` truncates output to 12,000 characters. `run_tirion` is
-broker-gated and receives a scrubbed environment. If Tirion is unavailable,
-its tool call fails; the agent is instructed not to claim a repair occurred.
-This does **not** make Tirion's internal model calls independently metered:
-the runner currently gates a Tirion process invocation, but accurate
-per-request accounting requires a supported broker/proxy integration. Until
-that is proven, Tirion is not approved for unattended use. See
-`docs/BROKER.md` and `docs/CONTEST_READINESS.md`.
+broker-gated and receives a scrubbed environment. Since PR #43 a broker is
+required and Tirion's provider requests are routed through a loopback
+SafetyBroker proxy that meters each request; that path is verified with the
+real tirion binary against a loopback upstream but **not yet against live
+NVIDIA**, so `TIRION_PER_CALL_METERING` stays `false` and Tirion is not
+approved for unattended use. See `docs/BROKER.md` and
+`docs/CONTEST_READINESS.md`.
 
 ## Controller policy versus model handoff
 

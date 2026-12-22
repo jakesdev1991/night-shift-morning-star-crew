@@ -1,6 +1,6 @@
 # Safety broker
 
-The broker is the single gateway for Omega `ModelProvider.generate()` calls that use the registered brokered provider. It also gates a Tirion process launch, but Tirion's internal requests are not yet individually metered or proven to use the broker. Therefore unattended Tirion is not approved. This document separates **implemented**, **tested**, and **demonstrated** evidence; a passing build is not proof of autonomous operation.
+The broker is the single gateway for Omega `ModelProvider.generate()` calls that use the registered brokered provider, and — since PR #43 — for Tirion's provider requests: `runTirion()` with a broker starts a loopback OpenAI-compatible proxy that holds the real upstream key, accepts only a per-launch bearer token from the child, and runs every request through `SafetyBroker.run()` (reservation before dispatch, usage settled from the upstream's JSON/SSE usage, missing or zero usage charges the reservation). That path is verified against a loopback upstream with the real `tirion` binary; it has **not** been demonstrated against live NVIDIA, so `TIRION_PER_CALL_METERING` stays `false` and unattended Tirion is not approved. This document separates **implemented**, **tested**, and **demonstrated** evidence; a passing build is not proof of autonomous operation.
 
 ## Enforcement order
 
@@ -58,15 +58,24 @@ cannot leak or corrupt the reservation.
 
 `runTirion()` (`src/execution/tirion.ts`) requires a `SafetyBroker`
 unless the operator sets `NIGHT_SHIFT_ALLOW_UNBROKERED_TIRION=1` for
-supervised manual work. It removes known provider keys and `SONAR_TOKEN`
-from the child environment. This is a useful credential boundary, but it
-is **not proof** that Tirion's own authentication, service, or internal
-calls are controlled per request. The current reservation gates process
-launch only; estimated accounting cannot prove or enforce actual spend.
-Until a supported metering/proxy integration is implemented and tested,
-Tirion must remain supervised and must not be used for unattended work. A
-source scan only establishes that this repository has no direct provider
-SDK call outside the broker wrapper; it does not attest to a child process.
+supervised manual work. With a broker, it starts `startBrokeredProxy`
+(`src/execution/brokered-proxy.ts`) on 127.0.0.1:0, writes a per-launch
+`TIRION_HOME` whose provider profile points at that proxy, removes known
+provider keys from the child environment and hands it only a random
+per-launch bearer token; `TIRION_OFFLINE=1` restricts Tirion to loopback.
+Each request is model-pinned, output-capped, reserved before dispatch and
+settled from the upstream's reported usage (missing/zero usage charges the
+reservation). Requests are serialized so reconciliation cannot cross-talk.
+The sandboxed candidate executor uses the same path inside bubblewrap.
+
+Verified against a loopback upstream with the real `tirion 0.5.0.983`
+binary (tests/tirion-metering.test.ts): one metered request, 47 tokens
+committed, matching Tirion's own 42/5 report. **Not yet verified against
+live NVIDIA**, so `TIRION_PER_CALL_METERING === false` remains enforced by
+test and unattended Tirion stays disabled. A crash between reservation and
+commit still relies on broker TTL reaping; provider-account caps remain the
+outer bound. A source scan only establishes that this repository has no
+direct provider SDK call outside the broker wrapper.
 
 ## Operator commands
 
