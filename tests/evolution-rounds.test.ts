@@ -126,7 +126,10 @@ test("synthesis with unknown parent id is rejected", async () => {
   const deps = makeDeps({
     synthesize: async (proposals) => ({
       variants: [
-        { kind: "synthesized", description: "x", parentProposalIds: ["proposal-nope"], retained: [], discarded: [], combined: [], rationale: "r" },
+        { kind: "standalone", description: "x", parentProposalIds: ["proposal-nope"], retained: [], discarded: [], combined: [], rationale: "r" },
+        { kind: "synthesized", description: "x", parentProposalIds: ["proposal-architect"], retained: [], discarded: [], combined: [], rationale: "r" },
+        { kind: "minimal-risk", description: "x", parentProposalIds: ["proposal-simplicity"], retained: [], discarded: [], combined: [], rationale: "r" },
+        { kind: "high-impact", description: "x", parentProposalIds: ["proposal-performance"], retained: [], discarded: [], combined: [], rationale: "r" },
       ],
       originals: proposals,
     }),
