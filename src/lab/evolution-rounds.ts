@@ -77,12 +77,32 @@ const CITATION_RE = /[\w./-]+\.(ts|tsx|js|md|json|yml|yaml)|test[s]?\//i;
 /** Broker hard-stops and kill-switch rejections must not be retried. */
 const FATAL_ERROR_RE = /hard stop|budget|reservation|kill switch|preflight/i;
 
+/**
+ * A critique's claims must be backed by at least one verifiable file/test
+ * citation. Extra bare-symbol citations (the peer-review brief historically
+ * allowed "file, symbol, or test name") are dropped and logged, not fatal:
+ * live 2026-12-22, two critiques carrying 3-10 valid file citations plus
+ * bare symbols rejected the whole mission after 20/20 critiques completed.
+ * A critique with claims but zero verifiable citations is still rejected.
+ */
+function partitionCitations(c: PeerCritique): { kept: string[]; dropped: string[] } {
+  const kept: string[] = [];
+  const dropped: string[] = [];
+  for (const citation of c.citations) {
+    (CITATION_RE.test(citation) ? kept : dropped).push(citation);
+  }
+  return { kept, dropped };
+}
+
 function validateCritique(c: PeerCritique): string[] {
   const problems: string[] = [];
   const claims = c.weaknesses.length + c.missingConsiderations.length;
-  if (claims > 0 && c.citations.length === 0) problems.push(`critique of ${c.proposalId} by ${c.criticRole} makes claims without citations`);
-  for (const citation of c.citations) {
-    if (!CITATION_RE.test(citation)) problems.push(`unverifiable citation: ${citation}`);
+  const { kept } = partitionCitations(c);
+  if (claims > 0 && kept.length === 0) {
+    problems.push(
+      `critique of ${c.proposalId} by ${c.criticRole} makes claims without citations` +
+        (c.citations.length ? ` (no verifiable file/test citation; got: ${c.citations.join(", ")})` : ""),
+    );
   }
   return problems;
 }
@@ -170,8 +190,13 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
       if (critic === proposal.role) continue;
       try {
         const raw = await deps.critique(critic, proposal, context);
-        critiques.push({ ...raw, proposalId: proposal.id, criticRole: critic });
-        await emit("evolution.critique", { proposalId: proposal.id, critic, verdict: raw.verdict, citations: raw.citations });
+        const critique: PeerCritique = { ...raw, proposalId: proposal.id, criticRole: critic };
+        const { kept, dropped } = partitionCitations(critique);
+        critiques.push(critique);
+        await emit("evolution.critique", { proposalId: proposal.id, critic, verdict: raw.verdict, citations: kept });
+        if (dropped.length) {
+          await emit("evolution.citation_dropped", { proposalId: proposal.id, critic, dropped });
+        }
       } catch (error) {
         await emit("evolution.critique_failed", { proposalId: proposal.id, critic, error: error instanceof Error ? error.message : String(error) });
       }
@@ -181,6 +206,8 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
   if (citationProblems.length) {
     throw new Error(`peer review rejected: ${citationProblems.join("; ")}`);
   }
+  // Validation passed on the originals; synthesis sees only verifiable citations.
+  for (const critique of critiques) critique.citations = partitionCitations(critique).kept;
 
   // Round 3 — synthesis; originals preserved verbatim by construction.
   const synthesis = await deps.synthesize(active, critiques, context);
