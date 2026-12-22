@@ -155,3 +155,17 @@ check run is not the same as a verified quality-gate dashboard view; confirm
 the SonarCloud dashboard gate conditions for the submission commit before
 claiming the gate passes. Note the earlier failure was superseded by PR #20,
 which was specifically a Sonar reliability fix.
+
+
+## Pricing honesty note (Dec 22, 2026)
+
+Broker accounting uses sourced market rates, not inflated bounds:
+Nemotron 3.5 Super VL 120B at $0.10/M input and $0.40/M output,
+Lightning 30B at $0.025/$0.10, Nano 30B at $0.06/$0.24, Ultra 550B
+at $0.60/$2.40 (Hugging Face Inference Providers listings checked
+Dec 21, 2026; NVIDIA NIM itself is free for the developer program).
+Qwen4-35B and Laguna XS use a labeled comparable 30B-class estimate.
+A ~395k-token supervised smoke therefore accounts at roughly ten
+cents. Earlier logs before this correction used rates roughly
+75-100x too high and overstate cost; token counts in those logs are
+unaffected.

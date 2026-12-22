@@ -11,7 +11,13 @@ const base = {
 };
 
 test("contest policy enables only NVIDIA NIM and leaves alternate profiles disabled", () => {
-  assert.deepEqual(CONTEST_APPROVED_NIM_MODELS, ["nvidia/nemotron-3.5-super-vl-120b-a12b"]);
+  assert.deepEqual(CONTEST_APPROVED_NIM_MODELS, [
+    "nvidia/nemotron-3.5-super-vl-120b-a12b",
+    "nvidia/nemotron-3.5-lightning-30b-a3b",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+    "qwen/qwen4-35b-a3b",
+    "poolside/laguna-xs-2.1",
+  ]);
   assert.equal(CONTEST_PROVIDER_PROFILES["nvidia-nim"].enabled, true);
   assert.equal(Object.entries(CONTEST_PROVIDER_PROFILES).filter(([, profile]) => profile.enabled).length, 1);
   assert.equal(CONTEST_PROVIDER_PROFILES.openai.enabled, false);
