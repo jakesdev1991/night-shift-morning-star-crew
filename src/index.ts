@@ -101,6 +101,8 @@ export { createLiteLLMProvider, lintLitellmProxyConfig, assertLiteLLMBaseUrl } f
 export { createLocalOpenAIProvider, assertLocalRoute } from "./routing/local-openai.ts";
 export type { LocalCallMetric, LocalCallOutcome, LocalProviderOptions } from "./routing/local-openai.ts";
 export { assertLoopbackBaseUrl } from "./routing/model-routing.ts";
+export { runCritiqueRuntimeCheck, checkLocalEndpoint, checkListening, checkModelFile, formatCritiqueRuntimeReport, HERETIC_MODEL_ALIAS, HERETIC_MODEL_FILE, HERETIC_MODEL_REPO } from "./routing/critique-runtime.ts";
+export type { CritiqueRuntimeReport, EndpointCheck, ListeningCheck, ModelFileCheck } from "./routing/critique-runtime.ts";
 export type { RouteDispatch, DispatchCaps } from "./lab/brokered-evolution.ts";
 export { Forge } from "./forge/forge.ts";
 export type { ForgeOptions, EditResult, DependencyReport } from "./forge/forge.ts";

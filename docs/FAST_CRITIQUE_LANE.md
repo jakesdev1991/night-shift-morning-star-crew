@@ -1,0 +1,121 @@
+# Fast Critique Lane — local Heretic reviewer
+
+A separate fast model for adversarial peer critique. Proposal generation and
+synthesis stay on the primary reasoning model; the small model is a
+subordinate reviewer, never an architect, implementer or decision authority.
+
+Status: routing + local provider (PR2) and runtime checks (PR3) are
+implemented and unit-tested against loopback fixtures. **No model has been
+downloaded or launched, and no live local critique run has been performed
+yet** — that requires explicit operator approval for the download/build
+step. The default critique route remains the primary direct model until the
+benchmark (PR6) shows the local reviewer has useful coverage and an
+acceptable false-positive rate.
+
+## Target model (verified facts)
+
+- Repository: `DDevloper/Qwen3.5-0.8B-Unloop-heretic-GGUF`
+  (https://huggingface.co/DDevloper/Qwen3.5-0.8B-Unloop-heretic-GGUF)
+- Files listed by the Hugging Face API (checked 2026-12-22):
+  - `Qwen3.5-0.8B-Unloop-heretic-Q5_K_M.gguf`  (initial quantization, ~565 MB)
+  - `Qwen3.5-0.8B-Unloop-heretic-F16.gguf`     (higher-precision comparison)
+  - `Qwen3.5-0.8B-Unloop-heretic-mmproj-F16.gguf`, `...-mmproj-Q8_0.gguf`
+- **There is no Q8_0 model weight file** in this repository. The Q8_0 file is
+  the multimodal projector, not the model. Do not configure a Q8_0 model.
+- Publisher-reported refusal-reduction / intelligence-retention metrics are
+  model-card claims, not measured security-review performance.
+
+## Local runtime (llama.cpp)
+
+The GGUF is not an NVIDIA NIM model. Run it through llama.cpp's
+OpenAI-compatible server on loopback:
+
+    llama-server -m ~/models/Qwen3.5-0.8B-Unloop-heretic-Q5_K_M.gguf \
+      -a qwen3.5-0.8b-unloop-heretic-q5_k_m \
+      --host 127.0.0.1 --port 8080 -c 8192
+
+- Needs a llama.cpp build that supports the Qwen3.5 architecture.
+- `-a` sets the served model id to the route's model pin
+  (`qwen3.5-0.8b-unloop-heretic-q5_k_m`); without it llama-server reports the
+  file path, which the runtime checker also accepts by basename.
+- Disable thinking for the initial low-latency experiment if the runtime
+  supports it; the route caps output tokens (see config).
+- Keep the endpoint loopback-only; the provider refuses non-loopback hosts.
+
+## Route configuration
+
+Opt-in via `NIGHT_SHIFT_ROUTES`; only the critique stage changes:
+
+    {
+      "proposal":  { "backend": "direct", "model": "nvidia/nemotron-3.5-super-vl-120b-a12b", "account": "default", "maxOutputTokens": 8192, "reason": "primary reasoning model" },
+      "synthesis": { "backend": "direct", "model": "nvidia/nemotron-3.5-super-vl-120b-a12b", "account": "default", "maxOutputTokens": 8192, "reason": "primary reasoning model" },
+      "critique": {
+        "backend": "local",
+        "model": "qwen3.5-0.8b-unloop-heretic-q5_k_m",
+        "account": "default",
+        "maxOutputTokens": 1024,
+        "reason": "fast local adversarial critique lane",
+        "local": { "baseUrl": "http://127.0.0.1:8080/v1", "timeoutMs": 60000, "jsonMode": true },
+        "pricing": { "inputUsdPerToken": 0, "outputUsdPerToken": 0 }
+      }
+    }
+
+Enforced by `parseRoutes` / `assertLocalRoute` (fails closed):
+
+- `local.baseUrl` must be loopback (`127.0.0.1`, `localhost`, `[::1]`), path
+  empty or `/v1`, no credentials/query/fragment.
+- `account` must be `"default"`; model must not be `nvidia/*`; no alias may
+  claim an account pool.
+- `pricing` is required and must be exactly zero on every rate
+  (input/output/reasoning). Local inference has no API invoice; pretending it
+  costs USD would falsify the budget ledger.
+- Fallback/retry keys remain forbidden; no automatic provider or model
+  fallback exists.
+
+## Compute accounting
+
+Zero USD does not mean zero cost. Every local call goes through
+SafetyBroker (reservation before dispatch; tokens committed, USD 0) and is
+recorded via `onLocalCall` metric (also awaited as evidence):
+
+- agentId (role), model pin, loopback baseUrl, timestamp
+- durationMs (wall clock per call)
+- promptTokens / completionTokens (from server usage, null when absent)
+- outcome: `success` | `error` | `timeout` | `aborted`, plus error text
+
+The request body pins `model`, clamps `max_tokens` to the route
+`maxOutputTokens`, requests `response_format: { type: "json_object" }`
+(configurable), sends no Authorization header, has no retry loop and refuses
+tool calls or non-text message parts before any HTTP request.
+
+## Runtime check (run before any live use)
+
+    NIGHT_SHIFT_LOCAL_BASE_URL=http://127.0.0.1:8080/v1 \
+    NIGHT_SHIFT_LOCAL_MODEL=qwen3.5-0.8b-unloop-heretic-q5_k_m \
+    LOCAL_MODEL_FILE=~/models/Qwen3.5-0.8B-Unloop-heretic-Q5_K_M.gguf \
+    LOCAL_MODEL_SHA256=<64-hex digest of the downloaded file> \
+    node runs/check-critique-runtime.ts
+
+Checks (exit code 0 only if all pass):
+
+1. Endpoint reachability (`GET /v1/models`).
+2. Served model identity matches the pin (exact id or basename match; a
+   different quantization does not match).
+3. A tiny completion (`POST /v1/chat/completions`, 32 max tokens) returns
+   content and reports token usage; latency is recorded.
+4. Loopback binding via `ss -ltnH` (fallback `/proc/net/tcp{,6}`); a
+   wildcard `0.0.0.0`/`::` bind fails.
+5. Model file presence, size, and SHA-256 matches `LOCAL_MODEL_SHA256`
+   (without an expected digest the result is `unverified`, not a pass).
+
+## Out of scope here (later PRs)
+
+- PR4: bounded parallel critique scheduling (concurrency 4 default, per-job
+  timeout, AbortSignal cancellation, deterministic ordering, durable
+  checkpoint per completed critique).
+- PR5: structured critique schema, evidence validation and finding
+  classification (CONFIRMED/SUPPORTED/HYPOTHESIS/CONTRADICTED/UNVERIFIABLE).
+- PR6: reviewer calibration store and labelled benchmark comparing primary
+  alone vs primary+ordinary Qwen3.5-0.8B vs primary+Heretic vs parallel
+  Heretic; promotion of Heretic to default only if measured evidence justifies
+  it.
