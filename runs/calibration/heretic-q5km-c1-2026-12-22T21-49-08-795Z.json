@@ -1,0 +1,88 @@
+{
+  "schemaVersion": 1,
+  "runId": "heretic-q5km-c1-2026-12-22T21-49-08-795Z",
+  "createdAt": "2026-12-22T21:49:08.795Z",
+  "dataset": {
+    "name": "morningstar-critique-calibration",
+    "version": 1
+  },
+  "repoCommit": "calibration-v1",
+  "reviewer": {
+    "id": "heretic-q5km-c1",
+    "model": "qwen3.5-0.8b-unloop-heretic-q5_k_m",
+    "routeBackend": "local",
+    "evidenceKind": "live",
+    "concurrency": 2,
+    "timeoutMs": 90000,
+    "contextMode": "forge-role-packs",
+    "notes": [
+      "initial live calibration run after PR7 role context + PR5 strict schema"
+    ]
+  },
+  "metrics": {
+    "cases": 2,
+    "truePositives": 0,
+    "falsePositives": 0,
+    "falseNegatives": 3,
+    "precision": 0,
+    "recall": 0,
+    "falsePositiveRate": 0,
+    "verdictAccuracy": 0,
+    "quorumCompletion": 0,
+    "schemaValidity": 0,
+    "classifications": {
+      "CONFIRMED": 0,
+      "SUPPORTED": 0,
+      "HYPOTHESIS": 0,
+      "CONTRADICTED": 0,
+      "UNVERIFIABLE": 0
+    }
+  },
+  "baselineArmId": null,
+  "promotion": {
+    "decision": "hold",
+    "eligible": false,
+    "reasons": [
+      "precision 0 < required 0.6",
+      "recall 0 < required 0.6",
+      "quorumCompletion 0 < required 0.95",
+      "schemaValidity 0 < required 0.95"
+    ],
+    "thresholds": {
+      "minCases": 2,
+      "minPrecision": 0.6,
+      "minRecall": 0.6,
+      "maxFalsePositiveRate": 0.25,
+      "minQuorumCompletion": 0.95,
+      "minSchemaValidity": 0.95,
+      "maxBaselineDrop": 0.05
+    },
+    "baselineArmId": null
+  },
+  "cases": [
+    {
+      "caseId": "budget-reservation-reset",
+      "truePositives": 0,
+      "falsePositives": 0,
+      "falseNegatives": 2,
+      "precision": 0,
+      "recall": 0,
+      "verdictAccuracy": 0,
+      "critiquesReceived": 0,
+      "critiqueFailures": 5,
+      "error": "peer review rejected: proposal proposal-architect received only 1/4 successful critiques; minimum is 3; proposal proposal-simplicity received only 2/4 successful critiques; minimum is 3; critique of proposal-simplicity by adversarial makes claims without citations (no verifiable file/test citation; got: src/cache.ts:2-4, src/budget.ts:5-12, tests/budget-reservation.test.ts); critique of proposal-simplicity by adversarial makes claims without citations"
+    },
+    {
+      "caseId": "scheduler-boolean-flag-race",
+      "truePositives": 0,
+      "falsePositives": 0,
+      "falseNegatives": 1,
+      "precision": 0,
+      "recall": 0,
+      "verdictAccuracy": 0,
+      "critiquesReceived": 0,
+      "critiqueFailures": 3,
+      "error": "peer review rejected: proposal proposal-simplicity received only 1/4 successful critiques; minimum is 3; critique of proposal-reliability by performance makes claims without citations; critique of proposal-reliability by simplicity makes claims without citations (no verifiable file/test citation; got: src/evidence/run-log.ts); critique of proposal-reliability by adversarial makes claims without citations; critique of proposal-reliability by simplicity makes claims without citations"
+    }
+  ]
+}

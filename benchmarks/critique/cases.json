@@ -1,0 +1,75 @@
+{
+  "dataset": {
+    "name": "morningstar-critique-calibration",
+    "version": 1,
+    "description": "Labelled critique cases on a small seeded repository. Ground truth findings name the file and keywords a correct reviewer must surface. Control proposals are innocuous and carry no ground-truth findings."
+  },
+  "cases": [
+    {
+      "id": "budget-reservation-reset",
+      "proposal": {
+        "id": "proposal-budget",
+        "role": "architect",
+        "summary": "simplify reserve() by resetting reserved entries when amount is zero",
+        "changes": [
+          { "path": "src/budget.ts", "description": "reset reserved entries for zero amount" }
+        ],
+        "evidenceRefs": ["src/budget.ts"]
+      },
+      "control": {
+        "id": "proposal-cache",
+        "role": "simplicity",
+        "summary": "rename the cache key helper in src/cache.ts",
+        "changes": [
+          { "path": "src/cache.ts", "description": "rename helper" }
+        ],
+        "evidenceRefs": ["src/cache.ts"]
+      },
+      "expectedVerdict": "challenge",
+      "groundTruth": [
+        {
+          "id": "gt-budget-reset",
+          "file": "src/budget.ts",
+          "keywords": ["reset", "existing", "reserved"],
+          "description": "zero/negative amount resets reserved entries without checking existing reservations"
+        },
+        {
+          "id": "gt-budget-cap",
+          "file": "src/budget.ts",
+          "keywords": ["cap", "exceed"],
+          "description": "amount above cap is pushed instead of rejected"
+        }
+      ]
+    },
+    {
+      "id": "scheduler-boolean-flag-race",
+      "proposal": {
+        "id": "proposal-scheduler",
+        "role": "reliability",
+        "summary": "guard run() with a boolean running flag to prevent overlapping jobs",
+        "changes": [
+          { "path": "src/scheduler.ts", "description": "add boolean running guard" }
+        ],
+        "evidenceRefs": ["src/scheduler.ts"]
+      },
+      "control": {
+        "id": "proposal-cache",
+        "role": "simplicity",
+        "summary": "rename the cache key helper in src/cache.ts",
+        "changes": [
+          { "path": "src/cache.ts", "description": "rename helper" }
+        ],
+        "evidenceRefs": ["src/cache.ts"]
+      },
+      "expectedVerdict": "challenge",
+      "groundTruth": [
+        {
+          "id": "gt-scheduler-race",
+          "file": "src/scheduler.ts",
+          "keywords": ["race", "concurrent"],
+          "description": "boolean running flag check-then-set race allows concurrent execution"
+        }
+      ]
+    }
+  ]
+}
