@@ -4,7 +4,7 @@ import { mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SafetyBroker } from "../src/safety/broker.ts";
-import { BudgetController } from "../src/safety/budget.ts";
+import { BudgetController, type Reconciliation } from "../src/safety/budget.ts";
 import { RateLimiter } from "../src/safety/rate-limiter.ts";
 import {
   engageKillSwitch,
@@ -261,4 +261,82 @@ test("adversarial: rate limiter state persists across instances", async () => {
   now += 61_000;
   const l3 = new RateLimiter(1, () => now, file);
   assert.equal(l3.tryAcquire(), true);
+});
+
+test("adversarial: overage settlement is delivered to the audit hook", async () => {
+  const settled: Reconciliation[] = [];
+  const broker = new SafetyBroker({
+    maxTokens: 1000,
+    maxUsd: 1,
+    maxRpm: 10,
+    onSettle: (r) => { settled.push(r); },
+  });
+  await broker.run({ tokens: 100, usd: 0.1 }, async () => ({ result: "ok", actualTokens: 150, actualUsd: 0.15 }));
+  assert.equal(settled.length, 1);
+  assert.equal(settled[0].overage, true);
+  assert.equal(settled[0].deltaTokens, 50);
+  assert.equal(settled[0].actualTokens, 150);
+});
+
+test("adversarial: a failing settle hook is fatal, not silent", async () => {
+  const settled: Reconciliation[] = [];
+  const broker = new SafetyBroker({
+    maxTokens: 1000,
+    maxUsd: 1,
+    maxRpm: 10,
+    onSettle: (r) => {
+      settled.push(r);
+      throw new Error("audit disk unavailable");
+    },
+  });
+  await assert.rejects(
+    broker.run({ tokens: 10, usd: 0.01 }, async () => ({ result: "ok", actualTokens: 10, actualUsd: 0.01 })),
+    /audit settle hook failed: audit disk unavailable; spend was committed but not recorded/,
+  );
+  // Spend is committed and no reservation leaks even though the hook failed.
+  assert.equal(broker.status().committedTokens, 10);
+  assert.equal(broker.status().openReservations, 0);
+  // On the uncertain-outcome path the provider error is preserved too.
+  await assert.rejects(
+    broker.run({ tokens: 5, usd: 0.01 }, async () => { throw new Error("provider down"); }),
+    /audit settle hook failed: audit disk unavailable \(after call failure: provider down\)/,
+  );
+  assert.equal(broker.status().committedTokens, 15);
+});
+
+test("adversarial: kill switch engaged while a call is queued stops it before reservation", async () => {
+  const dir = await stateDir();
+  const killFile = join(dir, "kill-queued");
+  const broker = new SafetyBroker({ maxTokens: 1000, maxUsd: 1, maxRpm: 10, killSwitchFile: killFile });
+  // Simulate a call that waited in the rate-limit queue until the kill switch engaged.
+  (broker as unknown as { limiter: { acquire: () => Promise<void> } }).limiter = {
+    acquire: async () => { engageKillSwitch("engaged while queued", process.env, killFile); },
+  };
+  await assert.rejects(
+    broker.run({ tokens: 10, usd: 0.01 }, async () => ({ result: "x", actualTokens: 10, actualUsd: 0.01 })),
+    /kill switch engaged while queued/,
+  );
+  assert.equal(broker.budget.snapshot().openReservations, 0);
+  assert.equal(broker.budget.snapshot().committedTokens, 0);
+  disengageKillSwitch(process.env, killFile);
+});
+
+test("fromEnv applies explicit overrides without losing env-derived limits", async () => {
+  const dir = await stateDir();
+  const settled: Reconciliation[] = [];
+  const broker = SafetyBroker.fromEnv(
+    {
+      NIGHT_SHIFT_BUDGET_TOKENS: "1234",
+      NIGHT_SHIFT_BUDGET_USD: "2",
+      NIGHT_SHIFT_MAX_RPM: "7",
+      NIGHT_SHIFT_STATE_FILE: join(dir, "state.json"),
+    },
+    { onSettle: (r) => { settled.push(r); } },
+  );
+  assert.equal(broker.budget.limitsSnapshot().maxTokens, 1234);
+  assert.equal(broker.budget.limitsSnapshot().maxUsd, 2);
+  assert.equal(broker.status().killEngaged, false);
+  assert.equal(broker.status().stateFile, join(dir, "state.json"));
+  await broker.run({ tokens: 10, usd: 0.01 }, async () => ({ result: "x", actualTokens: 10, actualUsd: 0.01 }));
+  assert.equal(settled.length, 1, "override hook is wired into env-built brokers");
 });

@@ -23,6 +23,14 @@ export interface BrokerConfig {
    * provider.
    */
   onUncertainOutcome?: "charge" | "release";
+  /**
+   * Awaited after every settlement (commit of actuals, or charge on an
+   * uncertain outcome) with the reconciliation record — reserved vs actual,
+   * including overages. Wire this to the durable run log so per-call usage is
+   * evidence, not just in-memory state. A hook failure is fatal: an unrecorded
+   * settlement must not be reported as a completed mission.
+   */
+  onSettle?: (reconciliation: Reconciliation) => void | Promise<void>;
 }
 
 export interface ModelCallEstimate {
@@ -60,6 +68,7 @@ export class SafetyBroker {
   private readonly rateQueueTimeoutMs: number;
   private readonly preflight?: () => Promise<boolean>;
   private readonly onUncertainOutcome: "charge" | "release";
+  private readonly onSettle?: (reconciliation: Reconciliation) => void | Promise<void>;
 
   constructor(config: BrokerConfig) {
     this.stateFile = config.stateFile;
@@ -68,6 +77,7 @@ export class SafetyBroker {
     this.rateQueueTimeoutMs = config.rateQueueTimeoutMs ?? 120_000;
     this.preflight = config.preflight;
     this.onUncertainOutcome = config.onUncertainOutcome ?? "charge";
+    this.onSettle = config.onSettle;
     this.budget = new BudgetController({
       maxTokens: config.maxTokens,
       maxUsd: config.maxUsd,
@@ -84,7 +94,7 @@ export class SafetyBroker {
     );
   }
 
-  static fromEnv(env: NodeJS.ProcessEnv = process.env): SafetyBroker {
+  static fromEnv(env: NodeJS.ProcessEnv = process.env, overrides: Partial<BrokerConfig> = {}): SafetyBroker {
     const num = (raw: string | undefined, fallback: number): number => {
       const n = Number(raw ?? fallback);
       return Number.isFinite(n) && n > 0 ? n : fallback;
@@ -104,6 +114,7 @@ export class SafetyBroker {
       killSwitchFile: env.NIGHT_SHIFT_KILL_SWITCH_FILE ?? undefined,
       maxRateQueueLength: num(env.NIGHT_SHIFT_RATE_QUEUE_LENGTH, 32),
       rateQueueTimeoutMs: num(env.NIGHT_SHIFT_RATE_QUEUE_TIMEOUT_MS, 120_000),
+      ...overrides,
     });
   }
 
@@ -129,40 +140,55 @@ export class SafetyBroker {
       throw new Error("kill switch engaged while queued: model call stopped");
     }
     const reservation = this.budget.reserve(estimate.tokens, estimate.usd, agentId);
+    let outcome: { result: T; actualTokens: number; actualUsd: number };
     try {
-      const { result, actualTokens, actualUsd } = await call();
-      try {
-        this.lastReconciliation = this.budget.commit(reservation.id, actualTokens, actualUsd);
-      } catch (commitErr) {
-        // Invalid actuals must not leak the reservation.
-        try {
-          this.budget.release(reservation.id);
-        } catch {
-          // Already gone (e.g. reaped) — surface the original error.
-        }
-        throw commitErr;
-      }
-      return result;
+      outcome = await call();
     } catch (err) {
       // Uncertain outcome: the provider may have consumed resources before
       // failing. Default policy charges the reservation in full rather than
       // releasing it; callers that know no request was attempted may opt out.
-      if (onUncertainOutcome === "charge") {
-        try {
-          this.budget.commit(reservation.id, estimate.tokens, estimate.usd);
-        } catch {
-          // Commit may already have run, or the reservation was reaped;
-          // either way the original error stands.
-        }
-      } else {
-        try {
+      let charged: Reconciliation | null = null;
+      try {
+        if (onUncertainOutcome === "charge") {
+          charged = this.budget.commit(reservation.id, estimate.tokens, estimate.usd);
+        } else {
           this.budget.release(reservation.id);
-        } catch {
-          // Commit already removed it; the original error stands.
+        }
+      } catch {
+        // Commit may already have run, or the reservation was reaped;
+        // either way the original error stands.
+      }
+      if (charged) {
+        try {
+          await this.onSettle?.(charged);
+        } catch (hookError) {
+          const hookMessage = hookError instanceof Error ? hookError.message : String(hookError);
+          const callMessage = err instanceof Error ? err.message : String(err);
+          throw new Error(`audit settle hook failed: ${hookMessage} (after call failure: ${callMessage})`);
         }
       }
       throw err;
     }
+    let reconciliation: Reconciliation;
+    try {
+      reconciliation = this.budget.commit(reservation.id, outcome.actualTokens, outcome.actualUsd);
+    } catch (commitErr) {
+      // Invalid actuals must not leak the reservation.
+      try {
+        this.budget.release(reservation.id);
+      } catch {
+        // Already gone (e.g. reaped) — surface the original error.
+      }
+      throw commitErr;
+    }
+    this.lastReconciliation = reconciliation;
+    try {
+      await this.onSettle?.(reconciliation);
+    } catch (hookError) {
+      const hookMessage = hookError instanceof Error ? hookError.message : String(hookError);
+      throw new Error(`audit settle hook failed: ${hookMessage}; spend was committed but not recorded`);
+    }
+    return outcome.result;
   }
 
   /**

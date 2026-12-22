@@ -6,14 +6,14 @@ import { tmpdir } from "node:os";
 import { SafetyBroker } from "../src/safety/broker.ts";
 import { createEchoProvider, runCrewRole, createCrewApp, runCrewWorkflow } from "../src/crew/omega.ts";
 import { createCrewAgents } from "../src/crew/agents.ts";
-import { brokeredProvider } from "../src/crew/brokered-provider.ts";
+import { brokeredProvider, estimateRequestTokens } from "../src/crew/brokered-provider.ts";
 import { CREW_ROLES } from "../src/crew/roles.ts";
 
 async function withBroker<T>(fn: (broker: SafetyBroker) => Promise<T>): Promise<T> {
   const dir = await mkdtemp(join(tmpdir(), "omega-brokered-test-"));
   try {
     const broker = new SafetyBroker({
-      maxTokens: 20_000,
+      maxTokens: 200_000,
       maxUsd: 1,
       maxRpm: 100,
       stateFile: join(dir, "broker.json"),
@@ -140,20 +140,50 @@ test("brokered provider omits inner stream so live calls cannot bypass meter", a
 });
 
 test("partial or malformed provider usage retains the reservation as the accounting fallback", async () => {
+  const request: any = { messages: [{ role: "user", content: "hi" }], tools: [], agent: { id: "test" } };
+  const reserved = estimateRequestTokens(request) + 100;
   for (const usage of [
     { inputTokens: 2 },
     { outputTokens: 2 },
     { totalTokens: -1, inputTokens: 2 },
     { totalTokens: NaN },
+    { totalTokens: 0 },
+    { totalTokens: 0, inputTokens: 0, outputTokens: 0 },
   ]) {
     await withBroker(async (broker) => {
       const inner: any = { id: "fake", honorsMaxOutputTokens: true, async generate() { return { content: "ok", usage }; } };
       const wrapped = brokeredProvider(inner, broker, "test", { maxOutputTokens: 100 });
-      await wrapped.generate({ messages: [{ role: "user", content: "hi" }], tools: [], agent: { id: "test" } } as any);
-      assert.equal(broker.status().committedTokens, 101);
-      assert.equal(broker.status().committedUsd, 101 * 2.4e-6);
+      await wrapped.generate(request);
+      assert.equal(broker.status().committedTokens, reserved);
+      assert.equal(broker.status().committedUsd, reserved * 2.4e-6);
     });
   }
+});
+
+test("input token reservation is a byte-level upper bound, not a 4-chars-per-token guess", () => {
+  const ascii: any = { messages: [{ role: "user", content: "x".repeat(400) }], tools: [], agent: { id: "test" } };
+  assert.ok(estimateRequestTokens(ascii) >= 400, "every ASCII byte can be its own token");
+  // Four-byte emoji: a char count would undercount fourfold.
+  const multibyte: any = { messages: [{ role: "user", content: "😀".repeat(100) }], tools: [], agent: { id: "test" } };
+  assert.ok(estimateRequestTokens(multibyte) >= 400, "UTF-8 byte length, not JS string length");
+  const withTools: any = {
+    messages: [{ role: "user", content: "hi" }],
+    tools: [{ name: "t", description: "d", parameters: { type: "object" } }],
+    agent: { id: "test" },
+  };
+  assert.ok(estimateRequestTokens(withTools) > estimateRequestTokens({ ...withTools, tools: [] }));
+  const parts: any = {
+    messages: [{ role: "user", content: [{ type: "text", text: "abcd" }, { type: "image", data: "x".repeat(50) }] }],
+    tools: [],
+    agent: { id: "test" },
+  };
+  assert.ok(estimateRequestTokens(parts) >= 50);
+  const withCall: any = {
+    messages: [{ role: "assistant", content: "", toolCalls: [{ id: "1", name: "lookup", arguments: { q: "x".repeat(100) } }] }],
+    tools: [],
+    agent: { id: "test" },
+  };
+  assert.ok(estimateRequestTokens(withCall) >= 100);
 });
 
 test("invalid cost falls back to token pricing and invalid caps never reach provider", async () => {
@@ -223,15 +253,17 @@ test("unpriced model is refused before dispatch", async () => {
 });
 
 test("priced provider does not undercharge incomplete or invalid usage", async () => {
-  for (const usage of [{ inputTokens: 2 }, { inputTokens: NaN, outputTokens: 2 }, { totalTokens: 200 }]) {
+  const request: any = { messages: [{ role: "user", content: "hi" }], tools: [], agent: { id: "test" } };
+  const reserved = estimateRequestTokens(request) + 100;
+  for (const usage of [{ inputTokens: 2 }, { inputTokens: NaN, outputTokens: 2 }, { totalTokens: 200 }, { totalTokens: 0, inputTokens: 0, outputTokens: 0 }]) {
     await withBroker(async (broker) => {
       const inner: any = { id: "fake", honorsMaxOutputTokens: true, async generate() { return { content: "ok", usage }; } };
       const wrapped = brokeredProvider(inner, broker, "test", {
         maxOutputTokens: 100,
         pricing: { inputUsdPerToken: 0.00001, outputUsdPerToken: 0.00003, reasoningUsdPerToken: 0.00003 },
       });
-      await wrapped.generate({ messages: [{ role: "user", content: "hi" }], tools: [], agent: { id: "test" } } as any);
-      assert.ok(broker.status().committedUsd >= (usage.totalTokens === 200 ? 200 : 101) * 0.00003);
+      await wrapped.generate(request);
+      assert.ok(broker.status().committedUsd >= (usage.totalTokens === 200 ? 200 : reserved) * 0.00003);
     });
   }
 });

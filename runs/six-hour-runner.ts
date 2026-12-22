@@ -36,8 +36,13 @@ if (!/^[a-f0-9]{40}$/.test(baseCommit)) {
   throw new Error(`could not resolve base commit, got: ${baseCommit}`);
 }
 
-const broker = SafetyBroker.fromEnv();
 const runLog = new RunLog(logPath, `six-hour-${stamp}`);
+const broker = SafetyBroker.fromEnv(process.env, {
+  // Every settlement (reserved vs actual, including overages) is durable evidence.
+  onSettle: async (r) => {
+    await runLog.append(r.overage ? "route.usage_overage" : "route.settled", r as unknown as Record<string, unknown>);
+  },
+});
 const deadline = Date.now() + hours * 3600_000;
 
 // Local recall: surface prior failures from earlier run logs so cycles do
