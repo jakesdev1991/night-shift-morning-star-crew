@@ -14,6 +14,7 @@
  * upstream request, clamps output tokens, and commits the actual usage the
  * upstream reports (or the reservation when usage is missing).
  */
+import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { SafetyBroker } from "../safety/broker.ts";
@@ -156,7 +157,8 @@ function clampOutputTokens(body: Record<string, unknown>, cap: number): number {
 
 /** Start the loopback gateway. Caller must close() it in a finally block. */
 export async function startBrokeredProxy(options: BrokeredProxyOptions): Promise<BrokeredProxy> {
-  const upstreamBase = options.upstreamBaseUrl.replace(/\/+$/, "");
+  let upstreamBase = options.upstreamBaseUrl;
+  while (upstreamBase.endsWith("/")) upstreamBase = upstreamBase.slice(0, -1);
   const model = options.model;
   const pricing = options.pricing;
   if ([pricing.inputUsdPerToken, pricing.outputUsdPerToken, pricing.reasoningUsdPerToken]
@@ -167,7 +169,7 @@ export async function startBrokeredProxy(options: BrokeredProxyOptions): Promise
   if (!Number.isSafeInteger(maxOutputTokens) || maxOutputTokens < 1) {
     throw new Error("proxy maxOutputTokens must be a positive safe integer");
   }
-  const token = options.token ?? `nsbroker-${Buffer.from(`${Date.now()}-${Math.random()}`).toString("hex")}`;
+  const token = options.token ?? `nsbroker-${randomBytes(24).toString("hex")}`;
   const agentId = options.agentId ?? "tirion";
   const scope = { ...(options.scope ?? {}) };
   const fetchImpl = options.fetchImpl ?? fetch;
