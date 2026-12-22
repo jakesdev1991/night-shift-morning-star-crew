@@ -17,6 +17,7 @@ function makeDeps(overrides: Partial<EvolutionRoundsDeps> = {}): EvolutionRounds
   return {
     mission: { kind: "evolution", goal: "improve checkpoint recovery", baseCommit: "abc123" },
     context: "src/persistence/checkpoints.ts: ...",
+    onEvent: async () => {},
     propose: async (role) => ({
       summary: `${role} proposal`,
       changes: [{ path: "src/a.ts", description: `${role} change` }],
