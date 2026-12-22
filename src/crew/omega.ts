@@ -68,6 +68,12 @@ export function createGatewayProvider(env: NodeJS.ProcessEnv = process.env): Mod
     OMEGA_MODEL_FIRST_BYTE_TIMEOUT_MS: firstByteTimeoutMs(env),
     OMEGA_MODEL_API_KEY: apiKey,
   };
+  // The stall guard resolves OMEGA_MODEL_FIRST_BYTE_TIMEOUT_MS from
+  // process.env only, not from providerEnv (proven live 2026-12-22:
+  // providerEnv carried 240000 and the call still stalled at 60s), and
+  // OmegaGatewayModelOptions has no typed firstByteTimeoutMs field.
+  // Setting process.env is the documented mechanism that reaches it.
+  process.env.OMEGA_MODEL_FIRST_BYTE_TIMEOUT_MS = firstByteTimeoutMs(env);
   return gatewayModel({ env: providerEnv });
 }
 

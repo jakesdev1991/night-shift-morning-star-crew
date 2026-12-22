@@ -33,3 +33,15 @@ test("first-byte timeout defaults above the 60s stall that killed live quorum", 
   assert.equal(firstByteTimeoutMs({ OMEGA_MODEL_FIRST_BYTE_TIMEOUT_MS: "90000" }), "90000");
   assert.equal(firstByteTimeoutMs({ OMEGA_MODEL_FIRST_BYTE_TIMEOUT_MS: "bogus" }), DEFAULT_FIRST_BYTE_TIMEOUT_MS);
 });
+
+test("createGatewayProvider publishes the first-byte limit where the stall guard reads it", () => {
+  const before = process.env.OMEGA_MODEL_FIRST_BYTE_TIMEOUT_MS;
+  try {
+    delete process.env.OMEGA_MODEL_FIRST_BYTE_TIMEOUT_MS;
+    createGatewayProvider(base);
+    assert.equal(process.env.OMEGA_MODEL_FIRST_BYTE_TIMEOUT_MS, DEFAULT_FIRST_BYTE_TIMEOUT_MS);
+  } finally {
+    if (before === undefined) delete process.env.OMEGA_MODEL_FIRST_BYTE_TIMEOUT_MS;
+    else process.env.OMEGA_MODEL_FIRST_BYTE_TIMEOUT_MS = before;
+  }
+});
