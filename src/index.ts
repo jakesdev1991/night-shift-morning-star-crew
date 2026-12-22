@@ -9,7 +9,10 @@ export {
   disengageKillSwitch,
   killSwitchPath,
 } from "./safety/kill-switch.ts";
-export { runTirion, scrubEnv, PROVIDER_ENV_KEYS } from "./execution/tirion.ts";
+export { runTirion, runMeteredTirion, scrubEnv, PROVIDER_ENV_KEYS } from "./execution/tirion.ts";
+export type { TirionResult, MeteredTirionLaunch } from "./execution/tirion.ts";
+export { startBrokeredProxy } from "./execution/brokered-proxy.ts";
+export type { BrokeredProxy, BrokeredProxyOptions, ProxyRequestRecord } from "./execution/brokered-proxy.ts";
 export { CREW_ROLES } from "./crew/roles.ts";
 export {
   crewDefinition,
@@ -22,7 +25,7 @@ export {
 export type { CrewRunResult, WorkflowResult, WorkflowStepResult } from "./crew/omega.ts";
 export { createCrewAgents, createCrewTools, crewAgentIds } from "./crew/agents.ts";
 export { CONTEST_APPROVED_NIM_MODELS, CONTEST_PROVIDER_PROFILES, isContestApprovedNimModel } from "./crew/provider-policy.ts";
-export { brokeredProvider, estimateRequestTokens, NIM_MODEL_PRICING, pricingForModel } from "./crew/brokered-provider.ts";
+export { brokeredProvider, estimateRequestTokens, estimateInputTokens, accountUsage, NIM_MODEL_PRICING, pricingForModel } from "./crew/brokered-provider.ts";
 export { renderLeanTrace, verifyTraceChain, usdToMicros } from "./safety/ledger-trace.ts";
 export type { BudgetTraceEvent, LedgerTraceSnapshot, LedgerAction } from "./safety/ledger-trace.ts";
 export { verifyBudgetTraceWithLean } from "./verification/lean-trace.ts";
@@ -85,13 +88,13 @@ export { buildContext } from "./intelligence/context-builder.ts";
 export type { BuiltContext, ContextRequest, ContextSlice } from "./intelligence/context-builder.ts";
 export { buildCodeIntelligence } from "./intelligence/index-manager.ts";
 export type { CodeIntelligence } from "./intelligence/index-manager.ts";
-export { TIRION_PER_CALL_METERING } from "./execution/tirion.ts";
+export { TIRION_PER_CALL_METERING, TIRION_BROKERED_PROXY } from "./execution/tirion.ts";
 export { createBrokeredEvolution, DEFAULT_DISPATCH_CAPS } from "./lab/brokered-evolution.ts";
 export type { BrokeredEvolution } from "./lab/brokered-evolution.ts";
 export { verifyCandidateSonar } from "./verification/candidate-sonar.ts";
 export type { SonarVerification, SonarVerifyOptions } from "./verification/candidate-sonar.ts";
 export { bwrapAvailable, resolveSandbox, sandboxCommand } from "./execution/sandbox.ts";
-export { createSandboxedTirionExecutor, buildTirionSandboxArgs } from "./execution/tirion-sandbox.ts";
+export { createSandboxedTirionExecutor, buildTirionSandboxArgs, buildTirionSandboxPrefix } from "./execution/tirion-sandbox.ts";
 export { loadRoutes, parseRoutes, DEFAULT_ROUTES } from "./routing/model-routing.ts";
 export type { RouteSet, RoutePolicy, RouteStage, RouteBackend, AccountPool } from "./routing/model-routing.ts";
 export { createLiteLLMProvider, lintLitellmProxyConfig, assertLiteLLMBaseUrl } from "./routing/litellm.ts";

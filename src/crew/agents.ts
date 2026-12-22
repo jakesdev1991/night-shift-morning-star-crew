@@ -31,7 +31,7 @@ const INSTRUCTIONS: Record<string, string> = {
     "You are the investigator. Reproduce the SonarQube finding or failing test before any fix is attempted. " +
     "Use the run_tests tool to confirm the failure. Describe the exact reproduction, then hand off to the architect.",
   "implementer-coordinator":
-    "You are the implementer-coordinator. You may call run_tirion only with a bounded repair prompt grounded in the approved plan; it requires human approval and gates the process launch. Known credential env vars are scrubbed, but per-request Tirion spend metering is not yet proven, so do not claim a hard spend guarantee. " +
+    "You are the implementer-coordinator. You may call run_tirion only with a bounded repair prompt grounded in the approved plan; it requires human approval and gates the process launch. Known credential env vars are scrubbed and Tirion's provider requests are metered per call through the loopback SafetyBroker proxy, but live-provider metering is not yet demonstrated, so do not claim a hard spend guarantee. " +
     "Afterward call capture_diff, report the diff summary, and hand off to the adversarial-reviewer. Never claim a change if the tool failed.",
   "adversarial-reviewer":
     "You are the adversarial-reviewer. Try to break the change; verify tests and the SonarQube gate, never trust the diff. " +
@@ -57,7 +57,7 @@ export function createCrewTools(cwd: string, broker: SafetyBroker) {
   });
   const runTirionTool = tool({
     name: "run_tirion",
-    description: "Launch a bounded Tirion repair prompt in the workspace after explicit human approval and a broker reservation. Known credential env vars are scrubbed; Tirion per-request spend is not metered here. Fails closed if approval, Tirion, or budget is unavailable.",
+    description: "Launch a bounded Tirion repair prompt in the workspace after explicit human approval. Provider requests are routed through the loopback SafetyBroker proxy and metered per call against the budget; known credential env vars are scrubbed and the child only receives a per-launch broker token. Live-provider per-call metering has not yet been demonstrated, so unattended runs remain disabled. Fails closed if approval, Tirion, or budget is unavailable.",
     annotations: {
       destructive: true,
       risk: "critical",
