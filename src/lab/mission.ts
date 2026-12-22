@@ -8,6 +8,7 @@ import type { RunLog } from "../evidence/run-log.ts";
 import { runOmegaEvolution, type EvolutionRoundsDeps, type EvolutionRoundsResult } from "./evolution-rounds.ts";
 import type { Forge } from "../forge/forge.ts";
 import { createForgeEvidenceVerifier } from "./critique-evidence.ts";
+import { createForgeRoleContext } from "../forge/role-context.ts";
 
 export interface MissionRun { context: Array<{ record: MemoryRecord; similarity: number }>; tournament: LabResult; decision: DeciderChoice | null; evolution?: EvolutionRoundsResult }
 
@@ -190,12 +191,20 @@ export async function runEvolutionMission(options: {
     const critiqueConcurrency = options.critiqueConcurrency ?? envInt("NIGHT_SHIFT_CRITIQUE_CONCURRENCY", 4);
     const critiqueTimeoutMs = options.critiqueTimeoutMs ?? envInt("NIGHT_SHIFT_CRITIQUE_TIMEOUT_MS", 120_000);
     await nativeAudit.runLog.append("mission.evolution.start", { roles: 5 });
+    // PR7: Forge role-specific context packs (propose / critique / synthesize)
+    // unless the caller supplied their own contextFor provider.
+    const roleContext = !options.contextFor && options.forge
+      ? createForgeRoleContext({
+        forge: options.forge,
+        root: nativeAudit.repoRoot,
+        baseContext: contextText,
+        onPack: async (stats) => { await nativeAudit.runLog.append("evolution.context.pack", { ...stats }); },
+      })
+      : undefined;
     await nativeAudit.runLog.append("mission.critique.lane", {
       concurrency: critiqueConcurrency,
       timeoutMs: critiqueTimeoutMs,
-      // Honest: PR4 wires the contextFor interface; meaningful per-role
-      // content is only what the caller supplies until PR7 adds Forge packs.
-      contextMode: options.contextFor ? "caller-provided" : "shared",
+      contextMode: options.contextFor ? "caller-provided" : roleContext ? "forge-role-packs" : "shared",
       signal: Boolean(options.signal),
     });
     const evolution = await runOmegaEvolution({
@@ -207,6 +216,7 @@ export async function runEvolutionMission(options: {
       critiqueTimeoutMs,
       signal: options.signal,
       contextFor: options.contextFor,
+      roleContext,
       evidenceVerifier: options.forge ? (() => {
         const generation = options.forge!.store.current();
         return createForgeEvidenceVerifier(nativeAudit.repoRoot, generation ? {

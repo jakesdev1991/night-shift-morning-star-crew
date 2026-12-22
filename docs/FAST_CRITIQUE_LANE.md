@@ -181,6 +181,59 @@ route stays on the primary model. PR6 calibration should compare ordinary
 Qwen3.5-0.8B vs Heretic and decide whether the strict supplementary fields
 should remain required or become prompt-optional in the scored contract.
 
+## PR7 — role-specific Forge context and progressive expansion
+
+Implemented (src/forge/role-context.ts, evolution-rounds.ts, mission.ts):
+
+- createForgeRoleContext builds a bounded, provenance-carrying evidence pack
+  for every stage/role:
+  - propose: role-biased retrieval over goal + role focus keywords
+    (ROLE_CONTEXT_FOCUS per role) via Forge investigate.retrieveContext.
+  - critique: candidate source slices from the reviewed proposal's changed
+    paths/evidenceRefs (validated with safeRelativePath; unsafe paths skipped),
+    shared interfaces/symbols from the indexed symbol table, callers and
+    affected tests from analyzeImpact (indexed imports; dynamic dispatch
+    labelled unknown), plus role-biased retrieval seeded by the proposal.
+  - synthesize: all active proposals' changed paths, a PROPOSALS IN SCOPE
+    list, interfaces/callers/tests and cross-cutting retrieval.
+- Provenance per pack: stage/role/activeProposalCount/mode/budget/index
+  generation+commit, per-file sha256 of the included slice, status
+  VERIFIED / STALE (indexed file sha differs from current source, with both
+  short shas) / UNINDEXED / CURRENT (no index) / index=none. Excerpts are
+  labelled untrusted data, not instructions. UNKNOWNS / ERRORS records
+  missing index, budget cut-offs and unreadable candidates; nothing is
+  invented.
+- Progressive expansion: activeProposalCount === 1 switches the pack to
+  expanded mode (defaults 9,000 -> 24,000 chars, configurable): full candidate
+  file contents (bounded per file, 6,000 chars), inline caller/test excerpts,
+  larger shared context. Multiple proposals stay scoped (first 70 lines,
+  2,200 chars per file, no caller excerpts). Note: the current evolution
+  engine refuses to continue below 2 active proposals, so expanded mode is
+  exercised at the builder level and would activate automatically if a later
+  round leaves a single proposal.
+- Bounded LRU-style pack cache keyed by stage/role/goal/proposal/active count;
+  cache hits are reported in stats.
+- Evolution deps gain roleContext(args) taking precedence over contextFor
+  (propose/critique) and shared context; propose receives activeProposalCount
+  = 5 (declared roles), critique and synthesize receive the real active count.
+  Synthesis receives its role pack as context plus the PR5 evidence summary.
+- Mission wires the Forge role pack builder when options.forge is present and
+  no caller contextFor is supplied. Every pack emits an
+  evolution.context.pack run-log event (stage, role, mode, chars, budget,
+  files, index, retrieval methods/failures, errors, cacheHit, durationMs);
+  mission.critique.lane contextMode is "forge-role-packs" / "caller-provided"
+  / "shared".
+
+Tests: tests/role-context.test.ts (8) — propose packs per role + provenance +
+cache; critique pack slices/symbols/callers/tests/safety/bounds; progressive
+expansion (full file + related excerpts + larger budget); stale/unindexed
+provenance; no-index honest unknowns; synthesize pack across two proposals +
+expanded single proposal; evolution integration (roleContext precedence over
+contextFor, active count propagation, evidence summary preserved, single
+proposal refusal preserved); mission wiring (26 packs logged across 5 propose
++ 20 critique + 1 synthesize, contextMode forge-role-packs, caller contextFor
+disables packs).
+
 ## Live concurrency benchmark (PR4, 2026-12-22, measured)
 
 Runner: `runs/critique-concurrency-bench.ts` against the local Heretic server
