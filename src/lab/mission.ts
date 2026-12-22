@@ -72,6 +72,8 @@ export async function runEvolutionMission(options: {
   /** When provided, bounded symbol-aware context is prepended as a synthetic recall record. */
   intelligence?: CodeIntelligence;
   repoRoot?: string;
+  /** When provided, native evolution checkpoints each stage so a killed run resumes. */
+  checkpointDir?: string;
   /** When provided, mission milestones are appended to the hash-chained run log. */
   runLog?: RunLog;
   /**
@@ -142,6 +144,7 @@ export async function runEvolutionMission(options: {
       mission: options.mission,
       context: contextText,
       repoRoot: nativeAudit.repoRoot,
+      checkpointDir: options.checkpointDir,
       propose: options.native.propose,
       critique: options.native.critique,
       synthesize: options.native.synthesize,

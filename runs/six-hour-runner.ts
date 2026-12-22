@@ -126,6 +126,9 @@ while (Date.now() < deadline) {
       maxCandidates: 4,
       intelligence,
       repoRoot: process.cwd(),
+      checkpointDir: process.env.NIGHT_SHIFT_CHECKPOINT_DIR
+        ? join(process.env.NIGHT_SHIFT_CHECKPOINT_DIR, `cycle-${cycle}`)
+        : undefined,
       runLog,
       native: evolution,
       settle: () => broker.drain(30_000),

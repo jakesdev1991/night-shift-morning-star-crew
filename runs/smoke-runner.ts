@@ -42,6 +42,7 @@ try {
     maxCandidates: 4,
     intelligence,
     repoRoot: process.cwd(),
+    checkpointDir: process.env.NIGHT_SHIFT_CHECKPOINT_DIR,
     runLog,
     native: evolution,
     settle: () => broker.drain(30_000),
