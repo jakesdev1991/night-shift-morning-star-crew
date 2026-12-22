@@ -5,6 +5,8 @@
  * gates and independent evaluation do. Decider probabilities are advisory and
  * never override a failed gate.
  */
+import { readFileSync, realpathSync, statSync } from "node:fs";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import { runTournament, type CandidateEvaluation, type LabCandidate, type LabResult } from "./tournament.ts";
 
 export type OmegaRole = "architect" | "performance" | "reliability" | "simplicity" | "adversarial";
@@ -53,6 +55,10 @@ export interface EvolutionRoundsDeps {
   mission: { kind: "repair" | "evolution"; goal: string; baseCommit: string };
   /** Bounded, symbol-aware context (see src/intelligence/context-builder.ts). */
   context: string;
+  /** Repository snapshot against which file citations are resolved. Defaults to process.cwd(). */
+  repoRoot?: string;
+  /** Minimum successful independent critiques required for each proposal (1–4; default 3). */
+  minCritiquesPerProposal?: number;
   propose: (role: OmegaRole, context: string) => Promise<Omit<OmegaProposal, "id" | "role">>;
   critique: (critic: OmegaRole, proposal: OmegaProposal, context: string) => Promise<Omit<PeerCritique, "proposalId" | "criticRole">>;
   synthesize: (proposals: OmegaProposal[], critiques: PeerCritique[], context: string) => Promise<SynthesisOutput>;
@@ -85,19 +91,19 @@ const FATAL_ERROR_RE = /hard stop|budget|reservation|kill switch|preflight/i;
  * bare symbols rejected the whole mission after 20/20 critiques completed.
  * A critique with claims but zero verifiable citations is still rejected.
  */
-function partitionCitations(c: PeerCritique): { kept: string[]; dropped: string[] } {
+function partitionCitations(c: PeerCritique, repoRoot: string): { kept: string[]; dropped: string[] } {
   const kept: string[] = [];
   const dropped: string[] = [];
   for (const citation of c.citations) {
-    (CITATION_RE.test(citation) ? kept : dropped).push(citation);
+    (isVerifiableCitation(citation, repoRoot) ? kept : dropped).push(citation);
   }
   return { kept, dropped };
 }
 
-function validateCritique(c: PeerCritique): string[] {
+function validateCritique(c: PeerCritique, repoRoot: string): string[] {
   const problems: string[] = [];
   const claims = c.weaknesses.length + c.missingConsiderations.length;
-  const { kept } = partitionCitations(c);
+  const { kept } = partitionCitations(c, repoRoot);
   if (claims > 0 && kept.length === 0) {
     problems.push(
       `critique of ${c.proposalId} by ${c.criticRole} makes claims without citations` +
@@ -114,12 +120,15 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
     throw new Error("mission requires a goal and base commit");
   }
   const emit = async (type: string, data: Record<string, unknown>) => {
-    try {
-      await onEvent?.(type, data);
-    } catch {
-      // Logging must never kill the run; the log itself is verified elsewhere.
-    }
+    // The run log is mandatory audit evidence, not best-effort telemetry.
+    // If the sink fails, stop before the mission can claim success.
+    await onEvent?.(type, data);
   };
+  const repoRoot = deps.repoRoot ?? process.cwd();
+  const minCritiquesPerProposal = deps.minCritiquesPerProposal ?? 3;
+  if (!Number.isSafeInteger(minCritiquesPerProposal) || minCritiquesPerProposal < 1 || minCritiquesPerProposal > OMEGA_ROLES.length - 1) {
+    throw new Error("minCritiquesPerProposal must be an integer in [1, 4]");
+  }
 
   try {
   // Round 1 — independent proposals, one per role, SEQUENTIALLY. Five
@@ -191,7 +200,7 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
       try {
         const raw = await deps.critique(critic, proposal, context);
         const critique: PeerCritique = { ...raw, proposalId: proposal.id, criticRole: critic };
-        const { kept, dropped } = partitionCitations(critique);
+        const { kept, dropped } = partitionCitations(critique, repoRoot);
         critiques.push(critique);
         await emit("evolution.critique", { proposalId: proposal.id, critic, verdict: raw.verdict, citations: kept });
         if (dropped.length) {
@@ -202,17 +211,31 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
       }
     }
   }
-  const citationProblems = critiques.flatMap(validateCritique);
-  if (citationProblems.length) {
-    throw new Error(`peer review rejected: ${citationProblems.join("; ")}`);
+  const coverageProblems = active.flatMap((proposal) => {
+    const count = critiques.filter((critique) => critique.proposalId === proposal.id).length;
+    return count < minCritiquesPerProposal
+      ? [`proposal ${proposal.id} received only ${count}/4 successful critiques; minimum is ${minCritiquesPerProposal}`]
+      : [];
+  });
+  const citationProblems = (await Promise.all(critiques.map((critique) => validateCritique(critique, repoRoot)))).flat();
+  const peerReviewProblems = [...coverageProblems, ...citationProblems];
+  if (peerReviewProblems.length) {
+    throw new Error(`peer review rejected: ${peerReviewProblems.join("; ")}`);
   }
-  // Validation passed on the originals; synthesis sees only verifiable citations.
-  for (const critique of critiques) critique.citations = partitionCitations(critique).kept;
+  // Validation passed on the originals; synthesis sees only repository-backed citations.
+  for (const critique of critiques) critique.citations = partitionCitations(critique, repoRoot).kept;
 
   // Round 3 — synthesis; originals preserved verbatim by construction.
   const synthesis = await deps.synthesize(active, critiques, context);
-  // Provenance: originals must round-trip unchanged, and every parent
-  // reference must point at a real proposal.
+  // Provenance: originals must round-trip unchanged, all four distinct
+  // strategy variants must be present, and every parent must be real.
+  const requiredVariantKinds = ["standalone", "synthesized", "minimal-risk", "high-impact"];
+  const variantKinds = synthesis.variants.map((variant) => variant.kind);
+  if (variantKinds.length !== requiredVariantKinds.length ||
+      new Set(variantKinds).size !== requiredVariantKinds.length ||
+      requiredVariantKinds.some((kind) => !variantKinds.includes(kind as SynthesisVariant["kind"]))) {
+    throw new Error("synthesis must return exactly one of each required variant: standalone, synthesized, minimal-risk, high-impact");
+  }
   if (JSON.stringify(synthesis.originals) !== JSON.stringify(active)) {
     throw new Error("synthesis must preserve the original proposals verbatim");
   }
