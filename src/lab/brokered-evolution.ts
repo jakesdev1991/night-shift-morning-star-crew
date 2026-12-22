@@ -360,7 +360,10 @@ export function createBrokeredEvolution(options: {
         return parseProposal(await call("proposal", prompt, role), context);
       } catch (error) {
         if ((error as { fatal?: boolean }).fatal) throw error;
-        const repair = `Your previous response was invalid: ${(error as Error).message}\n\nReply with ONLY the corrected JSON object for the same task. Either a complete proposal with a non-empty changes array, or {"decline":true,"reason":string}. No prose.`;
+        // Repair must carry the original prompt: after a provider stall the
+        // context-free repair made every role decline for lack of mission
+        // context (proven live 2026-12-22, quorum 0/5).
+        const repair = `Your previous attempt failed or was invalid: ${(error as Error).message}\n\nOriginal task, in full:\n${prompt}\n\nReply with ONLY the corrected JSON object for that task. Either a complete proposal with a non-empty changes array, or {"decline":true,"reason":string}. No prose.`;
         return parseProposal(await call("proposal", repair, role), context);
       }
     },
@@ -370,7 +373,7 @@ export function createBrokeredEvolution(options: {
         return parseCritique(await call("critique", prompt, critic));
       } catch (error) {
         if ((error as { fatal?: boolean }).fatal) throw error;
-        const repair = `Your previous response was invalid: ${(error as Error).message}\n\nReply with ONLY the corrected JSON object: {"weaknesses":string[],"missingConsiderations":string[],"citations":string[],"verdict":"support"|"challenge"|"reject"}. No prose.`;
+        const repair = `Your previous attempt failed or was invalid: ${(error as Error).message}\n\nOriginal task, in full:\n${prompt}\n\nReply with ONLY the corrected JSON object: {"weaknesses":string[],"missingConsiderations":string[],"citations":string[],"verdict":"support"|"challenge"|"reject"}. No prose.`;
         return parseCritique(await call("critique", repair, critic));
       }
     },
@@ -380,7 +383,7 @@ export function createBrokeredEvolution(options: {
         return parseSynthesis(await call("synthesis", prompt), proposals);
       } catch (error) {
         if ((error as { fatal?: boolean }).fatal) throw error;
-        const repair = `Your previous response was invalid: ${(error as Error).message}\n\nReply with ONLY the corrected JSON object for the same synthesis task, parentProposalIds drawn from: ${proposals.map((p) => p.id).join(", ")}. No prose.`;
+        const repair = `Your previous attempt failed or was invalid: ${(error as Error).message}\n\nOriginal task, in full:\n${prompt}\n\nReply with ONLY the corrected JSON object for that synthesis task, parentProposalIds drawn from: ${proposals.map((p) => p.id).join(", ")}. No prose.`;
         return parseSynthesis(await call("synthesis", repair), proposals);
       }
     },

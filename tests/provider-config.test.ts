@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createGatewayProvider } from "../src/crew/omega.ts";
+import { createGatewayProvider, firstByteTimeoutMs, DEFAULT_FIRST_BYTE_TIMEOUT_MS } from "../src/crew/omega.ts";
 import { CONTEST_APPROVED_NIM_MODELS, CONTEST_PROVIDER_PROFILES } from "../src/crew/provider-policy.ts";
 
 const base = {
@@ -25,4 +25,11 @@ test("production Omega provider accepts only NVIDIA NIM and explicit model allow
   assert.throws(() => createGatewayProvider({ ...base, OMEGA_MODEL_BASE_URL: "https://openrouter.ai/api/v1" }), /must use/);
   assert.throws(() => createGatewayProvider({ ...base, OMEGA_MODEL: "unlisted", NIGHT_SHIFT_ALLOWED_MODELS: "unlisted" }), /contest-approved/);
   assert.throws(() => createGatewayProvider({ ...base, NVIDIA_NIM_API_KEY: "" }), /NVIDIA_NIM_API_KEY is required/);
+});
+
+test("first-byte timeout defaults above the 60s stall that killed live quorum", () => {
+  assert.equal(firstByteTimeoutMs({}), DEFAULT_FIRST_BYTE_TIMEOUT_MS);
+  assert.ok(Number(DEFAULT_FIRST_BYTE_TIMEOUT_MS) >= 180000);
+  assert.equal(firstByteTimeoutMs({ OMEGA_MODEL_FIRST_BYTE_TIMEOUT_MS: "90000" }), "90000");
+  assert.equal(firstByteTimeoutMs({ OMEGA_MODEL_FIRST_BYTE_TIMEOUT_MS: "bogus" }), DEFAULT_FIRST_BYTE_TIMEOUT_MS);
 });

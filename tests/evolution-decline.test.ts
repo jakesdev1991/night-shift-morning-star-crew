@@ -159,3 +159,22 @@ test("production wiring constructs without network and exposes the three stages"
   assert.equal(typeof evo.critique, "function");
   assert.equal(typeof evo.synthesize, "function");
 });
+
+test("stall repair re-sends the full mission context instead of a context-free prompt", async () => {
+  const prompts: string[] = [];
+  const evo = createBrokeredEvolution({
+    broker: null as never,
+    provider: { id: "fake" } as never,
+    cwd: ".",
+    directModel: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+    runAgent: async (_role: string, input: string) => {
+      prompts.push(input);
+      if (prompts.length === 1) throw new Error("Model stream stalled: no first byte within 60 s");
+      return JSON.stringify({ summary: "ok", changes: [{ path: "src/b.ts", description: "d" }], risks: [], evidenceRefs: ["src/b.ts"] });
+    },
+  });
+  const proposal = await evo.propose("architect", "MISSION MARKER src/b.ts");
+  assert.equal(proposal.summary, "ok");
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[1], /MISSION MARKER src\/b\.ts/, "repair prompt must carry the original mission context");
+});
