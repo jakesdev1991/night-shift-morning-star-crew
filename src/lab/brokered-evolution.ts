@@ -161,12 +161,14 @@ export interface DispatchCaps {
 export const DEFAULT_DISPATCH_CAPS: Required<{ [K in keyof DispatchCaps]: Record<RouteStage, number> }> = {
   // proposal: initial + repair, across the rounds-level retry (2x2).
   // critique: one critic reviews up to 4 proposals, 2 dispatches each.
-  // synthesis: one call plus one spare turn.
-  perRole: { proposal: 4, critique: 8, synthesis: 2 },
+  // synthesis: initial + repair, each may consume an Omega continuation
+  // turn (proven live 2026-12-22: the repair run attempted a 3rd dispatch
+  // and the 2-cap killed synthesis after critique completed 20/20).
+  perRole: { proposal: 4, critique: 8, synthesis: 4 },
   // proposal: 5 roles x per-role cap. critique: 5 active x 4 critics
   // = 20 initial calls plus headroom for up to 8 repairs, so one
   // repaired critique cannot starve a later critic of its first call.
-  perStage: { proposal: 20, critique: 28, synthesis: 2 },
+  perStage: { proposal: 20, critique: 28, synthesis: 4 },
 };
 
 export function createBrokeredEvolution(options: {
@@ -286,7 +288,12 @@ export function createBrokeredEvolution(options: {
       raw = provider;
     }
     options.onRouteDecision?.({ stage, backend: route.backend, model: route.model, account: route.account, maxOutputTokens: route.maxOutputTokens });
-    return brokeredProvider(instrument(stage, raw), broker, `evolution-${stage}`, { maxOutputTokens: route.maxOutputTokens, pricing });
+    // Instrument (dispatch caps + evidence) wraps the brokered provider,
+    // so a cap refusal fails closed before any broker reservation exists.
+    // The reverse order charged a full 50,842-token reservation for a
+    // cap-refused synthesis call that never reached the provider
+    // (live 2026-12-22).
+    return instrument(stage, brokeredProvider(raw, broker, `evolution-${stage}`, { maxOutputTokens: route.maxOutputTokens, pricing }));
   };
   const proposalProvider = stageProvider("proposal");
   const critiqueProvider = stageProvider("critique");
@@ -384,13 +391,19 @@ export function createBrokeredEvolution(options: {
       }
     },
     synthesize: async (proposals, critiques, context) => {
-      const prompt = `${SYNTHESIS_BRIEF}\n\nCONTEXT:\n${context}\n\nPROPOSALS:\n${JSON.stringify(proposals)}\n\nCRITIQUES:\n${JSON.stringify(critiques)}\n\nRespond as JSON: {"variants":[{"kind":"standalone"|"synthesized"|"minimal-risk"|"high-impact","description":string,"parentProposalIds":string[],"retained":string[],"discarded":string[],"combined":string[],"rationale":string}]}`;
+      const prompt = `${SYNTHESIS_BRIEF}\n\nCONTEXT:\n${context}\n\nPROPOSALS:\n${JSON.stringify(proposals)}\n\nCRITIQUES:\n${JSON.stringify(critiques)}\n\nRespond as JSON: {"variants":[{"kind":"standalone"|"synthesized"|"minimal-risk"|"high-impact","description":string,"parentProposalIds":string[],"retained":string[],"discarded":string[],"combined":string[],"rationale":string}]}. Exactly 4 variants, one per kind. Keep it compact so the JSON fits the output cap: description and rationale at most 240 characters each; retained, discarded and combined at most 3 items each, at most 80 characters per item. No prose outside the JSON object.`;
       try {
         return parseSynthesis(await call("synthesis", prompt), proposals);
       } catch (error) {
         if ((error as { fatal?: boolean }).fatal) throw error;
         const repair = `Your previous attempt failed or was invalid: ${(error as Error).message}\n\nOriginal task, in full:\n${prompt}\n\nReply with ONLY the corrected JSON object for that synthesis task, parentProposalIds drawn from: ${proposals.map((p) => p.id).join(", ")}. No prose.`;
-        return parseSynthesis(await call("synthesis", repair), proposals);
+        try {
+          return parseSynthesis(await call("synthesis", repair), proposals);
+        } catch (repairError) {
+          // Preserve the first failure: without it the run log shows only
+          // the repair symptom and the root cause is undiagnosable.
+          throw new Error(`synthesis failed: first attempt: ${(error as Error).message}; repair: ${(repairError as Error).message}`);
+        }
       }
     },
   };

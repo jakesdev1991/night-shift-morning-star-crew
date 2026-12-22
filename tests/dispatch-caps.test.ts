@@ -175,3 +175,47 @@ test("hallucinated proposal paths are rejected and repaired", async () => {
   assert.equal(proposal.changes[0].path, "src/b.ts");
   assert.equal(calls, 2, "invented path must trigger exactly one repair");
 });
+
+test("cap refusal never reaches the broker: no reservation for a refused call", async () => {
+  let brokerRuns = 0;
+  let providerCalls = 0;
+  const evo = createBrokeredEvolution({
+    broker: { run: async (_e: unknown, fn: () => Promise<{ result: unknown }>) => { brokerRuns += 1; return (await fn()).result; } } as never,
+    provider: {
+      id: "echo",
+      supports: ["text"],
+      honorsMaxOutputTokens: true,
+      generate: async () => { providerCalls += 1; return { content: proposalJson, usage: { totalTokens: 10 } }; },
+    } as never,
+    cwd: ".",
+    directModel: "echo",
+    routes: echoRoutes,
+    dispatchCaps: { perRole: { proposal: 1 } },
+  });
+  await evo.propose("architect", "ctx src/b.ts");
+  await assert.rejects(() => evo.propose("architect", "ctx src/b.ts"), /dispatch cap exceeded/);
+  assert.equal(providerCalls, 1);
+  assert.equal(brokerRuns, 1, "cap-refused call must not reserve broker budget");
+});
+
+test("synthesis prompt demands compact variants and preserves first-attempt error", async () => {
+  const prompts: string[] = [];
+  const evo = createBrokeredEvolution({
+    broker: { run: async (_e: unknown, fn: () => Promise<{ result: unknown }>) => (await fn()).result } as never,
+    provider: { id: "echo", supports: ["text"], honorsMaxOutputTokens: true, generate: async () => ({ content: "{}", usage: { totalTokens: 1 } }) } as never,
+    cwd: ".",
+    directModel: "echo",
+    routes: echoRoutes,
+    runAgent: async (_role: string, input: string) => { prompts.push(input); return "not json at all"; },
+  });
+  const proposals = [{ id: "proposal-architect", role: "architect", summary: "s", changes: [], risks: [], evidenceRefs: [] }] as never;
+  await assert.rejects(
+    () => evo.synthesize(proposals, [], "ctx"),
+    /synthesis failed: first attempt: no JSON object in model output; repair: no JSON object in model output/,
+  );
+  assert.equal(prompts.length, 2, "initial plus one repair");
+  assert.match(prompts[0], /Exactly 4 variants, one per kind/);
+  assert.match(prompts[0], /at most 240 characters/);
+  assert.equal(DEFAULT_DISPATCH_CAPS.perRole.synthesis, 4);
+  assert.equal(DEFAULT_DISPATCH_CAPS.perStage.synthesis, 4);
+});
