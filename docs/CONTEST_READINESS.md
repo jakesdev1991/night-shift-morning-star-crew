@@ -107,6 +107,17 @@ docs/ROUTING.md). Defaults are unchanged (all stages direct NIM). No live
 LiteLLM traffic has been run; accounting remains reservation-based, not
 provider-invoice-true.
 
+## Routing hardening (Dec 22)
+
+Pre-enablement fixes landed for the LiteLLM routing layer: direct routes
+must name the provider's actual model; aliases are bound to account pools
+(A/B) with no cross-account routing; every route carries explicit pricing
+(no fallback rate); proxy config lint is a real YAML parse that rejects
+nested retry/fallback policies; per-dispatch route events are awaited and
+recorded (route.dispatch/route.dispatch_success/route.dispatch_error).
+Still unproven: a live LiteLLM call; no routing config should be enabled
+for a live run until a supervised proxy-in-the-loop test passes.
+
 ## Highest-priority blockers (engineering-first audit)
 
 1. **Per-call spend enforcement** — the Omega wrapper now retains the

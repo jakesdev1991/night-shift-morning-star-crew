@@ -95,3 +95,4 @@ export { createSandboxedTirionExecutor, buildTirionSandboxArgs } from "./executi
 export { loadRoutes, parseRoutes, DEFAULT_ROUTES } from "./routing/model-routing.ts";
 export type { RouteSet, RoutePolicy, RouteStage, RouteBackend, AccountPool } from "./routing/model-routing.ts";
 export { createLiteLLMProvider, lintLitellmProxyConfig, assertLiteLLMBaseUrl } from "./routing/litellm.ts";
+export type { RouteDispatch } from "./lab/brokered-evolution.ts";

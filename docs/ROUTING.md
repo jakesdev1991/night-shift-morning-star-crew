@@ -56,6 +56,28 @@ Three layers, three jobs. Do not let them blur.
   against the route alias at the route's `maxOutputTokens` cap; the proxy
   must be configured so a single request maps to exactly one upstream call.
 
+## Additional invariants (PR #32)
+
+- **Direct-route model pinning**: the direct provider's configured model must
+  equal every direct route's `model` (checked at construction via `directModel`
+  or `OMEGA_MODEL`). A route table that names one model while the provider
+  serves another is rejected.
+- **Alias/account registry**: `ns-reason-a` → account A, `ns-reason-b` →
+  account B (extendable via `parseRoutes(json, { accountRegistry })`).
+  Registered aliases may only appear with their registered account; unregistered
+  aliases may only use account `default`. No silent cross-account routing.
+- **Pricing is mandatory per route**: a route without explicit `pricing`
+  resolves to NIM_MODEL_PRICING or the constructor throws. The broker never
+  falls back to a default rate.
+- **Structured proxy lint**: `lintLitellmProxyConfig` parses YAML (not regex)
+  and recursively rejects `num_retries > 0`, any `fallbacks`/`default_fallbacks`/
+  `fallbacks_by_model`/`retry_policy` with content, and `allowed_fails > 0`,
+  at any nesting depth.
+- **Per-dispatch evidence**: `onDispatch` fires (and is awaited) around every
+  provider call — attempt/success/error with seq, stage, backend, model,
+  account, maxOutputTokens. Dispatch is refused when the callback throws,
+  so an unrecorded call never reaches a provider.
+
 ## What this does NOT do yet
 
 - No per-request latency/token telemetry from the proxy is reconciled

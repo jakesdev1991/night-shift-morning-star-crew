@@ -20,12 +20,24 @@ export type RouteBackend = "direct" | "litellm";
 /** NVIDIA account pools. Routing must never cross pools implicitly. */
 export type AccountPool = "A" | "B" | "default";
 
+/** Registered alias → account pool. LiteLLM aliases must be registered here to claim a pool. */
+export const ALIAS_ACCOUNTS: Record<string, AccountPool> = {
+  "ns-reason-a": "A",
+  "ns-reason-b": "B",
+};
+
 export interface RoutePolicy {
   backend: RouteBackend;
   model: string;
   account: AccountPool;
   maxOutputTokens: number;
   reason: string;
+  /**
+   * Explicit per-token pricing for models absent from NIM_MODEL_PRICING.
+   * Required for any model the broker cannot price — routing never silently
+   * falls back to a default rate.
+   */
+  pricing?: { inputUsdPerToken: number; outputUsdPerToken: number; reasoningUsdPerToken?: number };
 }
 
 export interface RouteSet {
@@ -49,7 +61,11 @@ const FORBIDDEN = (obj: unknown): string | null => {
   return null;
 };
 
-function parseRoutePolicy(stage: RouteStage, raw: unknown): RoutePolicy {
+interface ParseOptions {
+  accountRegistry?: Record<string, AccountPool>;
+}
+
+function parseRoutePolicy(stage: RouteStage, raw: unknown, options: ParseOptions = {}): RoutePolicy {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
     throw new Error(`route ${stage}: expected an object`);
   }
@@ -76,11 +92,36 @@ function parseRoutePolicy(stage: RouteStage, raw: unknown): RoutePolicy {
   if (typeof reason !== "string" || !reason.trim()) {
     throw new Error(`route ${stage}: reason must be a non-empty string (why this model for this stage)`);
   }
-  return { backend, model: model.trim(), account, maxOutputTokens: maxOutputTokens as number, reason: reason.trim() };
+  // Account isolation: a registered alias must live in its registered pool;
+  // an unregistered alias may not claim a pool at all.
+  const registry = { ...ALIAS_ACCOUNTS, ...(options.accountRegistry ?? {}) };
+  const registered = registry[model.trim()];
+  if (registered !== undefined) {
+    if (account !== registered) {
+      throw new Error(`route ${stage}: alias ${model} is registered to account ${registered}, not ${account}`);
+    }
+  } else if (account !== "default") {
+    throw new Error(`route ${stage}: alias ${model} is not registered to any account pool; only "default" is allowed for unregistered models`);
+  }
+  let pricing: RoutePolicy["pricing"];
+  if (o.pricing !== undefined) {
+    const p = o.pricing as Record<string, unknown>;
+    const num = (v: unknown, name: string) => {
+      if (typeof v !== "number" || !Number.isFinite(v) || v < 0) throw new Error(`route ${stage}: pricing.${name} must be a finite non-negative number`);
+      return v;
+    };
+    if (p === null || typeof p !== "object" || Array.isArray(p)) throw new Error(`route ${stage}: pricing must be an object`);
+    pricing = {
+      inputUsdPerToken: num(p.inputUsdPerToken, "inputUsdPerToken"),
+      outputUsdPerToken: num(p.outputUsdPerToken, "outputUsdPerToken"),
+      ...(p.reasoningUsdPerToken !== undefined ? { reasoningUsdPerToken: num(p.reasoningUsdPerToken, "reasoningUsdPerToken") } : {}),
+    };
+  }
+  return { backend, model: model.trim(), account, maxOutputTokens: maxOutputTokens as number, reason: reason.trim(), ...(pricing ? { pricing } : {}) };
 }
 
 /** Parse and validate a route table, e.g. from NIGHT_SHIFT_ROUTES. Fails closed on any invalid entry. */
-export function parseRoutes(json: string): RouteSet {
+export function parseRoutes(json: string, options: ParseOptions = {}): RouteSet {
   let raw: unknown;
   try {
     raw = JSON.parse(json);
@@ -94,7 +135,7 @@ export function parseRoutes(json: string): RouteSet {
   const out = {} as RouteSet;
   for (const stage of ROUTE_STAGES) {
     if (!(stage in obj)) throw new Error(`NIGHT_SHIFT_ROUTES missing stage: ${stage}`);
-    out[stage] = parseRoutePolicy(stage, obj[stage]);
+    out[stage] = parseRoutePolicy(stage, obj[stage], options);
   }
   for (const key of Object.keys(obj)) {
     if (!ROUTE_STAGES.includes(key as RouteStage)) throw new Error(`unknown route stage: ${key}`);
@@ -112,4 +153,18 @@ export const DEFAULT_ROUTES: RouteSet = {
 export function loadRoutes(env: NodeJS.ProcessEnv = process.env): RouteSet {
   const raw = env.NIGHT_SHIFT_ROUTES;
   return raw ? parseRoutes(raw) : DEFAULT_ROUTES;
+}
+
+/**
+ * Runtime guard: every direct-backend route must name exactly the model the
+ * direct provider was constructed with. Otherwise the route table would
+ * claim one model while the provider silently serves another.
+ */
+export function assertDirectRoutesMatch(routes: RouteSet, directModel: string): void {
+  for (const stage of ROUTE_STAGES) {
+    const route = routes[stage];
+    if (route.backend === "direct" && route.model !== directModel) {
+      throw new Error(`route ${stage}: direct model mismatch: route names ${route.model}, direct provider is ${directModel}`);
+    }
+  }
 }

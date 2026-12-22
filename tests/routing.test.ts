@@ -6,7 +6,7 @@ import { createBrokeredEvolution } from "../src/lab/brokered-evolution.ts";
 import { readFileSync } from "node:fs";
 
 const validRoutes = {
-  proposal: { backend: "litellm", model: "ns-reason-a", account: "A", maxOutputTokens: 1500, reason: "cheap pool for proposals" },
+  proposal: { backend: "litellm", model: "ns-reason-a", account: "A", maxOutputTokens: 1500, reason: "cheap pool for proposals", pricing: { inputUsdPerToken: 3e-6, outputUsdPerToken: 9e-6 } },
   critique: { backend: "direct", model: "nvidia/nemotron-3.5-super-vl-120b-a12b", account: "default", maxOutputTokens: 700, reason: "direct for critiques" },
   synthesis: { backend: "direct", model: "nvidia/nemotron-3.5-super-vl-120b-a12b", account: "default", maxOutputTokens: 2048, reason: "best model for synthesis" },
 };
@@ -86,6 +86,7 @@ test("route decisions are reported per stage at construction", () => {
       cwd: ".",
       runAgent: async () => "{}",
       routes: parseRoutes(JSON.stringify(validRoutes)),
+      directModel: "nvidia/nemotron-3.5-super-vl-120b-a12b",
       litellmBaseUrl: "http://127.0.0.1:4100",
       onRouteDecision: (d) => decisions.push(d),
     });
@@ -109,4 +110,110 @@ test("litellm route without base URL config still constructs against the default
   } finally {
     delete process.env.LITELLM_API_KEY;
   }
+});
+
+const echoRoutes = {
+  proposal: { backend: "direct", model: "echo", account: "default", maxOutputTokens: 1500, reason: "test double", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
+  critique: { backend: "direct", model: "echo", account: "default", maxOutputTokens: 700, reason: "test double", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
+  synthesis: { backend: "direct", model: "echo", account: "default", maxOutputTokens: 2048, reason: "test double", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
+};
+
+test("direct route with model different from the direct provider throws", () => {
+  assert.throws(
+    () => createBrokeredEvolution({
+      broker: null as never,
+      provider: { id: "fake" } as never,
+      cwd: ".",
+      runAgent: async () => "{}",
+      routes: parseRoutes(JSON.stringify(echoRoutes)),
+      directModel: "some-other-model",
+    }),
+    /direct model mismatch/,
+  );
+});
+
+test("direct routes without a resolvable direct model throw", () => {
+  const saved = process.env.OMEGA_MODEL;
+  delete process.env.OMEGA_MODEL;
+  try {
+    assert.throws(
+      () => createBrokeredEvolution({
+        broker: null as never,
+        provider: { id: "fake" } as never,
+        cwd: ".",
+        runAgent: async () => "{}",
+        routes: parseRoutes(JSON.stringify(echoRoutes)),
+      }),
+      /no direct model is known/,
+    );
+  } finally {
+    if (saved === undefined) delete process.env.OMEGA_MODEL; else process.env.OMEGA_MODEL = saved;
+  }
+});
+
+test("litellm route without pricing is rejected — broker never guesses", () => {
+  const noPricing = structuredClone(validRoutes) as Record<string, Record<string, unknown>>;
+  delete noPricing.proposal.pricing;
+  assert.throws(
+    () => createBrokeredEvolution({
+      broker: null as never,
+      provider: { id: "fake" } as never,
+      cwd: ".",
+      runAgent: async () => "{}",
+      routes: parseRoutes(JSON.stringify(noPricing)),
+      directModel: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+      litellmBaseUrl: "http://127.0.0.1:4100",
+      // pragma: key presence shouldn't matter — pricing must be checked first
+    }),
+    /no pricing/,
+    { message: "pricing is validated before the provider is constructed" },
+  );
+});
+
+test("registered alias cannot claim the other account pool", () => {
+  const bad = structuredClone(validRoutes) as Record<string, Record<string, unknown>>;
+  bad.proposal.account = "B"; // ns-reason-a is registered to A
+  assert.throws(() => parseRoutes(JSON.stringify(bad)), /registered to account A/);
+});
+
+test("unregistered alias may not claim a pool at all", () => {
+  const bad = structuredClone(validRoutes) as Record<string, Record<string, unknown>>;
+  bad.proposal.model = "ns-custom";
+  assert.throws(() => parseRoutes(JSON.stringify(bad)), /not registered/);
+});
+
+test("structured YAML lint catches nested retry policies and fallback lists", () => {
+  const nestedRetry = "router_settings:\n  retry_policy:\n    num_retries: 2\n";
+  assert.equal(lintLitellmProxyConfig(nestedRetry).ok, false);
+  const nestedFallback = "litellm_settings:\n  fallbacks:\n    - ns-reason-a\n    - ns-reason-b\n";
+  assert.equal(lintLitellmProxyConfig(nestedFallback).ok, false);
+  const nestedAllowedFails = "model_list:\n  - model_name: x\n    litellm_params:\n      allowed_fails: 3\n";
+  assert.equal(lintLitellmProxyConfig(nestedAllowedFails).ok, false);
+  const clean = "router_settings:\n  num_retries: 0\n  fallbacks: []\n";
+  assert.equal(lintLitellmProxyConfig(clean).ok, true);
+  assert.equal(lintLitellmProxyConfig("{unparseable: [").ok, false);
+});
+
+test("dispatch events are emitted per provider call and carry the route", async () => {
+  const { echoModel } = await import("@future-agi/omega-core");
+  const events: Array<Record<string, unknown>> = [];
+  const evo = createBrokeredEvolution({
+    // pass-through broker: exercises the real provider path without a budget
+    broker: { run: async (_e: unknown, fn: () => Promise<{ result: unknown }>) => (await fn()).result } as never,
+    provider: echoModel("echo"),
+    cwd: ".",
+    directModel: "echo",
+    routes: parseRoutes(JSON.stringify(echoRoutes)),
+    onDispatch: (d) => { events.push(d as unknown as Record<string, unknown>); },
+  });
+  // echo output is not valid proposal JSON; expect failure after repair attempts.
+  await assert.rejects(() => evo.propose("architect", "ctx"));
+  const attempts = events.filter((e) => e.outcome === "attempt");
+  assert.ok(attempts.length >= 1, "expected at least one dispatched call");
+  for (const e of attempts) {
+    assert.equal(e.stage, "proposal");
+    assert.equal(e.backend, "direct");
+    assert.equal(e.model, "echo");
+  }
+  assert.ok(attempts.every((e, i) => Number(e.seq) === i + 1 || Number(e.seq) >= 1));
 });

@@ -26,7 +26,7 @@ try {
     provider: createGatewayProvider(),
     cwd: process.cwd(),
     routes,
-    onRouteDecision: (d) => { void runLog.append("route.decision", d); },
+    onDispatch: async (d) => { await runLog.append(d.outcome === "attempt" ? "route.dispatch" : `route.dispatch_${d.outcome}`, d as unknown as Record<string, unknown>); },
   });
   const result = await runEvolutionMission({
     mission: { kind: "evolution", goal: "Improve run-log evidence quality in src/evidence/run-log.ts and src/reporting/run-report.ts without changing public APIs", baseCommit },
