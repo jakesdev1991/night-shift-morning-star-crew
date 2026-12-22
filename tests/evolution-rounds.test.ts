@@ -191,3 +191,9 @@ test("synthesis must provide all four distinct strategy variants", async () => {
   });
   await assert.rejects(() => runOmegaEvolution(deps), /exactly one of each required variant/);
 });
+
+
+test("evolution refuses to run without an audit event sink", async () => {
+  const deps = makeDeps({ onEvent: undefined });
+  await assert.rejects(() => runOmegaEvolution(deps), /mandatory audit event sink is required/);
+});
