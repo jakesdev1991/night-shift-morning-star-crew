@@ -78,8 +78,34 @@ export interface EvolutionRoundsResult {
   tournament: LabResult;
 }
 
-const CITATION_RE = /[\w./-]+\.(ts|tsx|js|md|json|yml|yaml)|test[s]?\//i;
+const CITATION_RE = /^(.+?\.(?:ts|tsx|js|md|json|yml|yaml))(?:#L(\d+)(?:-L?(\d+))?)?$/i;
 
+/** Verify a repository-relative file citation against the checked-out source snapshot. */
+function isVerifiableCitation(citation: string, repoRoot: string): boolean {
+  const match = CITATION_RE.exec(citation.trim());
+  if (!match) return false;
+  const [, filePath, startRaw, endRaw] = match;
+  if (isAbsolute(filePath) || filePath.split(/[\\/]/).includes("..")) return false;
+  try {
+    const root = realpathSync(repoRoot);
+    const candidate = resolve(root, filePath);
+    const lexicalRelative = relative(root, candidate);
+    if (!lexicalRelative || lexicalRelative === ".." || lexicalRelative.startsWith(\`..\${sep}\`) || isAbsolute(lexicalRelative)) return false;
+    const target = realpathSync(candidate);
+    const actualRelative = relative(root, target);
+    if (actualRelative === ".." || actualRelative.startsWith(\`..\${sep}\`) || isAbsolute(actualRelative)) return false;
+    if (!statSync(target).isFile()) return false;
+    if (startRaw !== undefined) {
+      const lines = readFileSync(target, "utf8").split(/\r?\n/).length;
+      const start = Number(startRaw);
+      const end = Number(endRaw ?? startRaw);
+      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 1 || end < start || end > lines) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
 /** Broker hard-stops and kill-switch rejections must not be retried. */
 const FATAL_ERROR_RE = /hard stop|budget|reservation|kill switch|preflight/i;
 
@@ -229,6 +255,10 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
   const synthesis = await deps.synthesize(active, critiques, context);
   // Provenance: originals must round-trip unchanged, all four distinct
   // strategy variants must be present, and every parent must be real.
+  if (JSON.stringify(synthesis.originals) !== JSON.stringify(active)) {
+    throw new Error("synthesis must preserve the original proposals verbatim");
+  }
+  const proposalIds = new Set(active.map((p) => p.id));
   const requiredVariantKinds = ["standalone", "synthesized", "minimal-risk", "high-impact"];
   const variantKinds = synthesis.variants.map((variant) => variant.kind);
   if (variantKinds.length !== requiredVariantKinds.length ||
@@ -236,10 +266,6 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
       requiredVariantKinds.some((kind) => !variantKinds.includes(kind as SynthesisVariant["kind"]))) {
     throw new Error("synthesis must return exactly one of each required variant: standalone, synthesized, minimal-risk, high-impact");
   }
-  if (JSON.stringify(synthesis.originals) !== JSON.stringify(active)) {
-    throw new Error("synthesis must preserve the original proposals verbatim");
-  }
-  const proposalIds = new Set(active.map((p) => p.id));
   for (const variant of synthesis.variants) {
     if (!variant.rationale.trim()) throw new Error(`synthesis variant ${variant.kind} missing rationale`);
     if (variant.parentProposalIds.length === 0) throw new Error(`synthesis variant ${variant.kind} has no parent proposals`);
