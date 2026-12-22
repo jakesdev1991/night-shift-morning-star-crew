@@ -128,6 +128,59 @@ Checks (exit code 0 only if all pass):
 5. Model file presence, size, and SHA-256 matches `LOCAL_MODEL_SHA256`
    (without an expected digest the result is `unverified`, not a pass).
 
+## PR5 — structured critique, evidence classification, dedupe/disagreement
+
+Implemented (src/lab/critique-evidence.ts, src/lab/findings.ts,
+evolution-rounds.ts, brokered-evolution.ts, mission.ts):
+
+- Strict critique schema: verdict, weaknesses, missingConsiderations,
+  citations, suggestedVerification, confidence [0,1], speculative boolean,
+  explicit findings [{description, type, citations, suggestedVerification}].
+  Parsed strictly, one bounded repair attempt with an explicit reminder that
+  citations must be JSON arrays of strings. Model-supplied classification /
+  evidence fields are never read.
+- Role-specific critique rubrics per critic (architect/performance/reliability/
+  simplicity/adversarial) in the critique prompt.
+- Forge evidence validation for every citation: path traversal rejection,
+  line-range validation, slice content hash, and (when the Forge index is
+  available via the mission forge option) indexed file-sha comparison with
+  generation + commit recorded. STALE or UNKNOWN citations are excluded from
+  verified evidence and from critique.citations, and logged as
+  evolution.citation_stale. A critique left with zero verified citations is
+  rejected.
+- Finding classification computed by the orchestrator only: no citations =
+  HYPOTHESIS; any VERIFIED citation = SUPPORTED; citations present but none
+  verified = UNVERIFIABLE. CONFIRMED / CONTRADICTED require the
+  independentVerification hook (tests/static analysis verifier); the critique
+  model cannot promote its own findings.
+- Stable finding ids (sha256 of normalized description), dedupe merging
+  identical/near-identical (Jaccard >= 0.8) findings across critics with
+  strongest classification, disagreement detection (conflicting critic
+  verdicts per proposal; conflicting classifications per finding group).
+- Synthesis receives an explicit EVIDENCE SUMMARY (CONFIRMED, SUPPORTED,
+  HYPOTHESES, UNVERIFIABLE, CONTRADICTED, unresolved verdict/finding
+  disagreements, recommended verification actions, duplicate count) both as a
+  typed argument and as prompt sections; the synthesis brief instructs it to
+  respect classifications and preserve disagreements.
+- Events: evolution.citation_stale, evolution.finding_duplicate,
+  evolution.finding_disagreement, evolution.findings.summary (with
+  independent verification counts and evidenceVerifierIndex); checkpoint run
+  per stage.
+
+Live re-measurement after PR5 (concurrency 4, 20 jobs, same llama-server 8181
+Q5_K_M; runs/critique-concurrency-bench-pr5-live-2026-12-22.json):
+ok 9/20, failed 11. The two error classes were "invalid
+suggestedVerification: expected string[]" (7 jobs — the 0.8B model returned a
+string instead of an array) and "dispatch cap exceeded: stage critique already
+used 28/28 dispatches" (4 jobs — 20 initial + 8 repairs exhausted
+DEFAULT_DISPATCH_CAPS per-stage critique cap of 28). The previous
+citations-as-string failure class disappeared with the explicit contract.
+The 0.8B Q5_K_M model still does not satisfy the strict full schema reliably:
+quorum 20/20 not reached, no concurrency recommendation, default critique
+route stays on the primary model. PR6 calibration should compare ordinary
+Qwen3.5-0.8B vs Heretic and decide whether the strict supplementary fields
+should remain required or become prompt-optional in the scored contract.
+
 ## Live concurrency benchmark (PR4, 2026-12-22, measured)
 
 Runner: `runs/critique-concurrency-bench.ts` against the local Heretic server

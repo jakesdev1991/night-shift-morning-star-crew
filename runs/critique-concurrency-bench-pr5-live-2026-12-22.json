@@ -1,0 +1,223 @@
+{
+  "stamp": "2026-12-22T20-35-59-536Z",
+  "routesCritique": {
+    "backend": "local",
+    "model": "qwen3.5-0.8b-unloop-heretic-q5_k_m",
+    "maxOutputTokens": 1024,
+    "local": {
+      "baseUrl": "http://127.0.0.1:8181/v1",
+      "timeoutMs": 60000,
+      "jsonMode": true
+    }
+  },
+  "summaries": [
+    {
+      "concurrency": 4,
+      "totalJobs": 20,
+      "ok": 9,
+      "failed": 11,
+      "timeouts": 0,
+      "aborted": 0,
+      "skipped": 0,
+      "quorumComplete": false,
+      "quorumTarget": 20,
+      "cycleDurationMs": 66841,
+      "maxSimultaneousRequests": 4,
+      "providerCalls": 28,
+      "latencyMs": {
+        "p50": 10804,
+        "p95": 24151,
+        "max": 24929,
+        "mean": 12722.7
+      },
+      "queueMs": {
+        "p50": 978,
+        "p95": 17660,
+        "max": 18315,
+        "mean": 5739.45
+      },
+      "tokens": {
+        "prompt": 12012,
+        "completion": 5188,
+        "total": 17200,
+        "callsWithUsage": 20
+      }
+    }
+  ],
+  "samplesByConcurrency": {
+    "4": [
+      {
+        "jobId": "proposal-architect:performance",
+        "status": "failed",
+        "durationMs": 24929,
+        "queueMs": 14717,
+        "promptTokens": 682,
+        "completionTokens": 446,
+        "error": "invalid suggestedVerification: expected string[]"
+      },
+      {
+        "jobId": "proposal-architect:reliability",
+        "status": "ok",
+        "durationMs": 24151,
+        "queueMs": 18315,
+        "promptTokens": 576,
+        "completionTokens": 156
+      },
+      {
+        "jobId": "proposal-architect:simplicity",
+        "status": "failed",
+        "durationMs": 23027,
+        "queueMs": 17660,
+        "promptTokens": 578,
+        "completionTokens": 133,
+        "error": "invalid suggestedVerification: expected string[]"
+      },
+      {
+        "jobId": "proposal-architect:adversarial",
+        "status": "failed",
+        "durationMs": 21342,
+        "queueMs": 12715,
+        "promptTokens": 583,
+        "completionTokens": 221,
+        "error": "invalid suggestedVerification: expected string[]"
+      },
+      {
+        "jobId": "proposal-performance:architect",
+        "status": "failed",
+        "durationMs": 16086,
+        "queueMs": 5758,
+        "promptTokens": 584,
+        "completionTokens": 341,
+        "error": "invalid suggestedVerification: expected string[]"
+      },
+      {
+        "jobId": "proposal-performance:reliability",
+        "status": "ok",
+        "durationMs": 6814,
+        "queueMs": 978,
+        "promptTokens": 576,
+        "completionTokens": 156
+      },
+      {
+        "jobId": "proposal-performance:simplicity",
+        "status": "ok",
+        "durationMs": 14886,
+        "queueMs": 9519,
+        "promptTokens": 578,
+        "completionTokens": 133
+      },
+      {
+        "jobId": "proposal-performance:adversarial",
+        "status": "failed",
+        "durationMs": 14833,
+        "queueMs": 6206,
+        "promptTokens": 583,
+        "completionTokens": 221,
+        "error": "invalid suggestedVerification: expected string[]"
+      },
+      {
+        "jobId": "proposal-reliability:architect",
+        "status": "failed",
+        "durationMs": 20472,
+        "queueMs": 10144,
+        "promptTokens": 584,
+        "completionTokens": 341,
+        "error": "invalid suggestedVerification: expected string[]"
+      },
+      {
+        "jobId": "proposal-reliability:performance",
+        "status": "ok",
+        "durationMs": 10804,
+        "queueMs": 592,
+        "promptTokens": 682,
+        "completionTokens": 446
+      },
+      {
+        "jobId": "proposal-reliability:simplicity",
+        "status": "ok",
+        "durationMs": 5370,
+        "queueMs": 3,
+        "promptTokens": 578,
+        "completionTokens": 133
+      },
+      {
+        "jobId": "proposal-reliability:adversarial",
+        "status": "failed",
+        "durationMs": 17534,
+        "queueMs": 8907,
+        "promptTokens": 583,
+        "completionTokens": 221,
+        "error": "invalid suggestedVerification: expected string[]"
+      },
+      {
+        "jobId": "proposal-simplicity:architect",
+        "status": "ok",
+        "durationMs": 2963,
+        "queueMs": 0,
+        "promptTokens": 584,
+        "completionTokens": 341
+      },
+      {
+        "jobId": "proposal-simplicity:performance",
+        "status": "ok",
+        "durationMs": 19470,
+        "queueMs": 9258,
+        "promptTokens": 682,
+        "completionTokens": 446
+      },
+      {
+        "jobId": "proposal-simplicity:reliability",
+        "status": "ok",
+        "durationMs": 5839,
+        "queueMs": 3,
+        "promptTokens": 576,
+        "completionTokens": 156
+      },
+      {
+        "jobId": "proposal-simplicity:adversarial",
+        "status": "ok",
+        "durationMs": 8632,
+        "queueMs": 5,
+        "promptTokens": 583,
+        "completionTokens": 221
+      },
+      {
+        "jobId": "proposal-adversarial:architect",
+        "status": "failed",
+        "durationMs": 10337,
+        "queueMs": 9,
+        "promptTokens": 584,
+        "completionTokens": 341,
+        "error": "dispatch cap exceeded: stage critique already used 28/28 dispatches; refusing further provider calls for this stage"
+      },
+      {
+        "jobId": "proposal-adversarial:performance",
+        "status": "failed",
+        "durationMs": 6932,
+        "queueMs": 0,
+        "promptTokens": 682,
+        "completionTokens": 446,
+        "error": "dispatch cap exceeded: stage critique already used 28/28 dispatches; refusing further provider calls for this stage"
+      },
+      {
+        "jobId": "proposal-adversarial:reliability",
+        "status": "failed",
+        "durationMs": 21,
+        "queueMs": 0,
+        "promptTokens": 576,
+        "completionTokens": 156,
+        "error": "dispatch cap exceeded: stage critique already used 28/28 dispatches; refusing further provider calls for this stage"
+      },
+      {
+        "jobId": "proposal-adversarial:simplicity",
+        "status": "failed",
+        "durationMs": 12,
+        "queueMs": 0,
+        "promptTokens": 578,
+        "completionTokens": 133,
+        "error": "dispatch cap exceeded: stage critique already used 28/28 dispatches; refusing further provider calls for this stage"
+      }
+    ]
+  },
+  "bestConcurrency": null
+}

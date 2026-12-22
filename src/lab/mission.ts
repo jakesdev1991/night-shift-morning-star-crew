@@ -7,6 +7,7 @@ import { buildContext } from "../intelligence/context-builder.ts";
 import type { RunLog } from "../evidence/run-log.ts";
 import { runOmegaEvolution, type EvolutionRoundsDeps, type EvolutionRoundsResult } from "./evolution-rounds.ts";
 import type { Forge } from "../forge/forge.ts";
+import { createForgeEvidenceVerifier } from "./critique-evidence.ts";
 
 export interface MissionRun { context: Array<{ record: MemoryRecord; similarity: number }>; tournament: LabResult; decision: DeciderChoice | null; evolution?: EvolutionRoundsResult }
 
@@ -73,7 +74,7 @@ export async function runEvolutionMission(options: {
   /** When provided, bounded symbol-aware context is prepended as a synthetic recall record. */
   intelligence?: CodeIntelligence;
   /** When provided, a Morningstar CIE verified context package is prepended first. */
-  forge?: Pick<Forge, "investigate">;
+  forge?: Pick<Forge, "investigate" | "store">;
   repoRoot?: string;
   /** When provided, native evolution checkpoints each stage so a killed run resumes. */
   checkpointDir?: string;
@@ -206,6 +207,14 @@ export async function runEvolutionMission(options: {
       critiqueTimeoutMs,
       signal: options.signal,
       contextFor: options.contextFor,
+      evidenceVerifier: options.forge ? (() => {
+        const generation = options.forge!.store.current();
+        return createForgeEvidenceVerifier(nativeAudit.repoRoot, generation ? {
+          fileSha256: (path: string) => options.forge!.store.fileInfo(path)?.sha256 ?? null,
+          generation: generation.generation,
+          commit: generation.commit,
+        } : null);
+      })() : undefined,
       propose: options.native.propose,
       critique: options.native.critique,
       synthesize: options.native.synthesize,

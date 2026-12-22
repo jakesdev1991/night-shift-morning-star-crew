@@ -10,6 +10,13 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import { runTournament, type CandidateEvaluation, type LabCandidate, type LabResult } from "./tournament.ts";
 import { TransactionalCheckpointStore } from "../persistence/transactional.ts";
 import { runBoundedPool, type ScheduledJob } from "./critique-scheduler.ts";
+import {
+  createForgeEvidenceVerifier, classifyFinding, defaultFindingTypeForRole, applyIndependentVerification, countClassifications,
+  type CitationAudit, type CritiqueFinding, type EvidenceVerifier, type FindingEvidence, type FindingType, type IndependentVerification,
+} from "./critique-evidence.ts";
+import {
+  findingId, groupFindings, detectDisagreements, buildSynthesisSummary, type SynthesisEvidenceSummary,
+} from "./findings.ts";
 
 export type OmegaRole = "architect" | "performance" | "reliability" | "simplicity" | "adversarial";
 export const OMEGA_ROLES: readonly OmegaRole[] = ["architect", "performance", "reliability", "simplicity", "adversarial"];
@@ -35,6 +42,11 @@ export interface PeerCritique {
   /** Citations (file, symbol, or test name). Required for any technical claim. */
   citations: string[];
   verdict: "support" | "challenge" | "reject";
+  /** PR5 structured fields (optional; orchestrator fills/validates findings and evidence). */
+  suggestedVerification?: string[];
+  confidence?: number;
+  speculative?: boolean;
+  findings?: CritiqueFinding[];
 }
 
 export interface SynthesisVariant {
@@ -73,9 +85,20 @@ export interface EvolutionRoundsDeps {
    * receives the shared `context` exactly as before.
    */
   contextFor?: (stage: "propose" | "critique", role: OmegaRole, proposal?: OmegaProposal) => Promise<string>;
+  /**
+   * Independent citation verifier (Forge evidence ledger). Defaults to Forge's
+   * file/range/content-hash verifier over repoRoot when absent.
+   */
+  evidenceVerifier?: EvidenceVerifier;
+  /**
+   * Independent verification of classified findings (tests, static analysis,
+   * another verifier). The ONLY path by which a finding can become CONFIRMED
+   * or CONTRADICTED; the critique model can never promote its own finding.
+   */
+  independentVerification?: (findings: CritiqueFinding[]) => Promise<IndependentVerification[]>;
   propose: (role: OmegaRole, context: string) => Promise<Omit<OmegaProposal, "id" | "role">>;
   critique: (critic: OmegaRole, proposal: OmegaProposal, context: string, options?: { signal?: AbortSignal }) => Promise<Omit<PeerCritique, "proposalId" | "criticRole">>;
-  synthesize: (proposals: OmegaProposal[], critiques: PeerCritique[], context: string) => Promise<SynthesisOutput>;
+  synthesize: (proposals: OmegaProposal[], critiques: PeerCritique[], context: string, summary?: SynthesisEvidenceSummary) => Promise<SynthesisOutput>;
   evaluate: (candidate: LabCandidate) => Promise<CandidateEvaluation>;
   maxCandidates?: number;
   /**
@@ -455,12 +478,116 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
       : [];
   });
   const citationProblems = (await Promise.all(critiques.map((critique) => validateCritique(critique, repoRoot)))).flat();
+
+  // PR5 — evidence validation + finding classification. The critique model is
+  // advisory: model citations are audited against repository source, stale or
+  // invalid citations are excluded from verified evidence and logged, and
+  // classification is computed here. CONFIRMED/CONTRADICTED require the
+  // independentVerification hook; descriptive fields are advisory.
+  const verifier = deps.evidenceVerifier ?? createForgeEvidenceVerifier(repoRoot);
+  const staleEvents: Array<{ proposalId: string; critic: OmegaRole; citation: string; status: string; reason?: string }> = [];
+  const allFindings: CritiqueFinding[] = [];
+  for (const critique of critiques) {
+    const rawFindings: Array<{ description: string; source: CritiqueFinding["source"]; type: FindingType; citations: string[]; suggestedVerification?: string[] }> = [];
+    for (const finding of critique.findings ?? []) {
+      rawFindings.push({
+        description: finding.description,
+        source: "explicit",
+        type: finding.type ?? "other",
+        citations: [...finding.citations],
+        suggestedVerification: finding.suggestedVerification,
+      });
+    }
+    for (const weakness of critique.weaknesses) {
+      rawFindings.push({ description: weakness, source: "weakness", type: defaultFindingTypeForRole(critique.criticRole), citations: [...critique.citations] });
+    }
+    for (const missing of critique.missingConsiderations) {
+      rawFindings.push({ description: missing, source: "missingConsideration", type: defaultFindingTypeForRole(critique.criticRole), citations: [...critique.citations] });
+    }
+    const distinctCitations = [...new Set([...critique.citations, ...rawFindings.flatMap((f) => f.citations)])];
+    const audits = await verifier.verify(distinctCitations);
+    const auditByCitation = new Map(audits.map((a) => [a.citation, a]));
+    const classified: CritiqueFinding[] = rawFindings.map((raw) => {
+      const audited = raw.citations.map((c) => auditByCitation.get(c)).filter((a): a is CitationAudit => a !== undefined);
+      const evidence: FindingEvidence[] = audited.map((a) => a.evidence);
+      return {
+        id: findingId(raw.description),
+        description: raw.description,
+        sourceCritic: critique.criticRole,
+        source: raw.source,
+        type: raw.type,
+        citations: [...raw.citations],
+        classification: classifyFinding({ citations: raw.citations, audited }),
+        evidence,
+        ...(raw.suggestedVerification?.length ? { suggestedVerification: raw.suggestedVerification } : {}),
+        proposalId: critique.proposalId,
+      };
+    });
+    critique.findings = classified;
+    allFindings.push(...classified);
+    // Synthesis sees only citations the evidence verifier confirmed against
+    // current source (bare symbols dropped as before; stale/unknown dropped).
+    const legacyKept = new Set(partitionCitations(critique.citations, repoRoot).kept);
+    const kept: string[] = [];
+    for (const citation of critique.citations) {
+      const audit = auditByCitation.get(citation);
+      if (audit && audit.status === "VERIFIED" && legacyKept.has(citation)) {
+        kept.push(citation);
+      } else if (audit && audit.status !== "VERIFIED") {
+        staleEvents.push({ proposalId: critique.proposalId, critic: critique.criticRole, citation, status: audit.status, reason: audit.evidence.reason });
+      }
+    }
+    critique.citations = kept;
+  }
+  for (const critique of critiques) {
+    for (const problem of validateCritique(critique, repoRoot)) {
+      if (!citationProblems.includes(problem)) citationProblems.push(problem);
+    }
+  }
   const peerReviewProblems = [...coverageProblems, ...citationProblems];
   if (peerReviewProblems.length) {
     throw new Error(`peer review rejected: ${peerReviewProblems.join("; ")}`);
   }
-  // Validation passed on the originals; synthesis sees only repository-backed citations.
-  for (const critique of critiques) critique.citations = partitionCitations(critique.citations, repoRoot).kept;
+
+  // Independent verification is the only path to CONFIRMED / CONTRADICTED.
+  let independentApplied = 0;
+  let independentConfirmed = 0;
+  let independentContradicted = 0;
+  if (deps.independentVerification) {
+    const results = await deps.independentVerification(allFindings);
+    const applied = applyIndependentVerification(allFindings, results);
+    independentApplied = applied.applied;
+    independentConfirmed = applied.confirmed;
+    independentContradicted = applied.contradicted;
+  }
+
+  // Dedup, disagreement detection and the explicit synthesis evidence summary.
+  const grouped = groupFindings(allFindings);
+  const disagreements = detectDisagreements(critiques, grouped.groups);
+  const evidenceSummary = buildSynthesisSummary(critiques, grouped.groups, disagreements, grouped.duplicates);
+  const classificationCounts = countClassifications(allFindings);
+  for (const stale of staleEvents) await emit("evolution.citation_stale", stale);
+  for (const group of grouped.groups.filter((g) => g.duplicate)) {
+    await emit("evolution.finding_duplicate", { id: group.id, description: group.description.slice(0, 200), critics: group.critics, classification: group.classification });
+  }
+  for (const d of disagreements.verdict) {
+    await emit("evolution.finding_disagreement", { kind: "verdict", proposalId: d.proposalId, verdicts: d.verdicts });
+  }
+  for (const d of disagreements.findings) {
+    await emit("evolution.finding_disagreement", { kind: "classification", groupId: d.groupId, description: d.description.slice(0, 200), positions: d.positions });
+  }
+  await emit("evolution.findings.summary", {
+    critiques: critiques.length,
+    findings: allFindings.length,
+    groups: grouped.groups.length,
+    duplicates: grouped.duplicates,
+    classifications: classificationCounts,
+    verdictDisagreements: disagreements.verdict.length,
+    findingDisagreements: disagreements.findings.length,
+    independentVerification: { applied: independentApplied, confirmed: independentConfirmed, contradicted: independentContradicted },
+    evidenceVerifierIndex: verifier.index,
+  });
+  await persist("findings-classification");
 
   // Round 3 — synthesis; originals preserved verbatim by construction. A
   // completed synthesis is reused on resume when it still matches the
@@ -472,7 +599,7 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
     synthesis = priorSynthesis;
     reused = true;
   } else {
-    synthesis = await deps.synthesize(active, critiques, context);
+    synthesis = await deps.synthesize(active, critiques, context, evidenceSummary);
     if (JSON.stringify(synthesis.originals) !== JSON.stringify(active)) {
       throw new Error("synthesis must preserve the original proposals verbatim");
     }

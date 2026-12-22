@@ -4,7 +4,9 @@ import { brokeredProvider, NIM_MODEL_PRICING, type ModelPricing } from "../crew/
 import { DEFAULT_ROUTES, assertDirectRoutesMatch, type RouteBackend, type RouteSet, type RouteStage } from "../routing/model-routing.ts";
 import { createLiteLLMProvider } from "../routing/litellm.ts";
 import { createLocalOpenAIProvider, type LocalCallMetric } from "../routing/local-openai.ts";
-import { OMEGA_ROLE_BRIEFS, PEER_REVIEW_BRIEF, SYNTHESIS_BRIEF } from "./evolution-roles.ts";
+import { OMEGA_ROLE_BRIEFS, PEER_REVIEW_BRIEF, SYNTHESIS_BRIEF, CRITIC_RUBRICS, CRITIQUE_JSON_CONTRACT } from "./evolution-roles.ts";
+import type { CritiqueFinding, FindingType } from "./critique-evidence.ts";
+import { formatSynthesisEvidence, type SynthesisEvidenceSummary } from "./findings.ts";
 import type { OmegaRole, OmegaProposal, PeerCritique, SynthesisOutput } from "./evolution-rounds.ts";
 import { OMEGA_ROLES } from "./evolution-rounds.ts";
 
@@ -16,8 +18,15 @@ export interface BrokeredEvolution {
     context: string,
     options?: { signal?: AbortSignal },
   ) => Promise<Omit<PeerCritique, "proposalId" | "criticRole">>;
-  synthesize: (proposals: OmegaProposal[], critiques: PeerCritique[], context: string) => Promise<SynthesisOutput>;
+  synthesize: (
+    proposals: OmegaProposal[],
+    critiques: PeerCritique[],
+    context: string,
+    summary?: SynthesisEvidenceSummary,
+  ) => Promise<SynthesisOutput>;
 }
+
+const FINDING_TYPES = new Set<FindingType>(["design", "performance", "reliability", "simplicity", "security", "other"]);
 
 const EXTRACTORS = {
   object: (text: string): unknown => {
@@ -83,18 +92,58 @@ function parseProposal(raw: unknown, context = ""): Omit<OmegaProposal, "id" | "
   };
 }
 
-function parseCritique(raw: unknown): Omit<PeerCritique, "proposalId" | "criticRole"> {
+function parseCritique(raw: unknown, critic: OmegaRole): Omit<PeerCritique, "proposalId" | "criticRole"> {
   const o = raw as Record<string, unknown>;
   const verdict = o?.verdict;
   if (verdict !== "support" && verdict !== "challenge" && verdict !== "reject") {
     throw new Error("critique.verdict must be support|challenge|reject");
   }
-  return {
+  const out: Omit<PeerCritique, "proposalId" | "criticRole"> = {
     weaknesses: asStringArray(o.weaknesses ?? [], "weaknesses"),
     missingConsiderations: asStringArray(o.missingConsiderations ?? [], "missingConsiderations"),
     citations: asStringArray(o.citations ?? [], "citations"),
     verdict,
   };
+  if (o.suggestedVerification !== undefined) out.suggestedVerification = asStringArray(o.suggestedVerification, "suggestedVerification");
+  if (o.confidence !== undefined) {
+    if (typeof o.confidence !== "number" || !Number.isFinite(o.confidence) || o.confidence < 0 || o.confidence > 1) {
+      throw new Error("critique.confidence must be a number in [0, 1]");
+    }
+    out.confidence = o.confidence;
+  }
+  if (o.speculative !== undefined) {
+    if (typeof o.speculative !== "boolean") throw new Error("critique.speculative must be a boolean");
+    out.speculative = o.speculative;
+  }
+  if (o.findings !== undefined) {
+    if (!Array.isArray(o.findings)) throw new Error("critique.findings must be an array");
+    out.findings = o.findings.map((f, i) => {
+      const ff = f as Record<string, unknown>;
+      const description = asString(ff?.description, `findings[${i}].description`).trim();
+      if (!description) throw new Error(`findings[${i}].description must not be empty`);
+      const typeRaw = ff.type === undefined ? "other" : asString(ff.type, `findings[${i}].type`);
+      if (!FINDING_TYPES.has(typeRaw as FindingType)) {
+        throw new Error(`findings[${i}].type must be one of design|performance|reliability|simplicity|security|other`);
+      }
+      const finding: CritiqueFinding = {
+        id: "",
+        description,
+        sourceCritic: critic,
+        source: "explicit",
+        type: typeRaw as FindingType,
+        citations: ff.citations === undefined ? [] : asStringArray(ff.citations, `findings[${i}].citations`),
+        // Model-supplied classification/evidence are never read: placeholders
+        // are overwritten by the orchestrator after repository evidence audit.
+        classification: "HYPOTHESIS",
+        evidence: [],
+      };
+      if (ff.suggestedVerification !== undefined) {
+        finding.suggestedVerification = asStringArray(ff.suggestedVerification, `findings[${i}].suggestedVerification`);
+      }
+      return finding;
+    });
+  }
+  return out;
 }
 
 function parseSynthesis(raw: unknown, originals: OmegaProposal[]): SynthesisOutput {
@@ -404,20 +453,21 @@ export function createBrokeredEvolution(options: {
     },
     critique: async (critic, proposal, context, options) => {
       const signal = options?.signal;
-      const prompt = `${PEER_REVIEW_BRIEF}\n\nCONTEXT:\n${context}\n\nPROPOSAL (${proposal.role}):\n${JSON.stringify(proposal)}\n\nRespond as JSON: {"weaknesses":string[],"missingConsiderations":string[],"citations":string[],"verdict":"support"|"challenge"|"reject"}`;
+      const prompt = `${CRITIC_RUBRICS[critic]}\n\n${PEER_REVIEW_BRIEF}\n\nCONTEXT:\n${context}\n\nPROPOSAL (${proposal.role}):\n${JSON.stringify(proposal)}\n\n${CRITIQUE_JSON_CONTRACT}`;
       try {
-        return parseCritique(await call("critique", prompt, critic, signal));
+        return parseCritique(await call("critique", prompt, critic, signal), critic);
       } catch (error) {
         if ((error as { fatal?: boolean }).fatal) throw error;
         // A cancelled or timed-out request is not repaired: retrying a call
         // whose signal is already aborted would just burn another dispatch.
         if (signal?.aborted) throw error;
-        const repair = `Your previous attempt failed or was invalid: ${(error as Error).message}\n\nOriginal task, in full:\n${prompt}\n\nReply with ONLY the corrected JSON object: {"weaknesses":string[],"missingConsiderations":string[],"citations":string[],"verdict":"support"|"challenge"|"reject"}. No prose.`;
-        return parseCritique(await call("critique", repair, critic, signal));
+        const repair = `Your previous attempt failed or was invalid: ${(error as Error).message}\n\nRemember: "citations" and each finding's "citations" MUST be JSON arrays of strings like ["src/evidence/run-log.ts"] (never a single string or objects); verdict must be support|challenge|reject; confidence a number in [0,1]; speculative a boolean; never include classifications.\n\nOriginal task, in full:\n${prompt}\n\nReply with ONLY the corrected JSON object. No prose.`;
+        return parseCritique(await call("critique", repair, critic, signal), critic);
       }
     },
-    synthesize: async (proposals, critiques, context) => {
-      const prompt = `${SYNTHESIS_BRIEF}\n\nCONTEXT:\n${context}\n\nPROPOSALS:\n${JSON.stringify(proposals)}\n\nCRITIQUES:\n${JSON.stringify(critiques)}\n\nRespond as JSON: {"variants":[{"kind":"standalone"|"synthesized"|"minimal-risk"|"high-impact","description":string,"parentProposalIds":string[],"retained":string[],"discarded":string[],"combined":string[],"rationale":string}]}. Exactly 4 variants, one per kind. Keep it compact so the JSON fits the output cap: description and rationale at most 240 characters each; retained, discarded and combined at most 3 items each, at most 80 characters per item. No prose outside the JSON object.`;
+    synthesize: async (proposals, critiques, context, summary) => {
+      const evidenceBlock = summary ? `\n\n${formatSynthesisEvidence(summary)}` : "";
+      const prompt = `${SYNTHESIS_BRIEF}\n\nCONTEXT:\n${context}${evidenceBlock}\n\nPROPOSALS:\n${JSON.stringify(proposals)}\n\nCRITIQUES:\n${JSON.stringify(critiques)}\n\nRespond as JSON: {"variants":[{"kind":"standalone"|"synthesized"|"minimal-risk"|"high-impact","description":string,"parentProposalIds":string[],"retained":string[],"discarded":string[],"combined":string[],"rationale":string}]}. Exactly 4 variants, one per kind. Keep it compact so the JSON fits the output cap: description and rationale at most 240 characters each; retained, discarded and combined at most 3 items each, at most 80 characters per item. No prose outside the JSON object.`;
       try {
         return parseSynthesis(await call("synthesis", prompt), proposals);
       } catch (error) {
