@@ -1,0 +1,34 @@
+# LiteLLM proxy config for the Night Shift crew.
+# The proxy is a ROUTING LAYER ONLY. The SafetyBroker owns spend.
+# Rules enforced by lintLitellmProxyConfig (tests/routing.test.ts):
+#   - num_retries must be 0 everywhere
+#   - no fallbacks / default_fallbacks / allowed_fails > 0
+#   - account pools are separate model_name entries; the app decides per stage
+#
+# The proxy master key lives in the LITELLM_API_KEY env var of whatever
+# runs the proxy. Never commit it. The two NVIDIA accounts are separate
+# model_name groups; crossing them silently is a config error, not a feature.
+
+model_list:
+  # ---- Account A: primary reasoning pool ----
+  - model_name: ns-reason-a
+    litellm_params:
+      model: openai/nvidia/nemotron-3.5-super-vl-120b-a12b
+      api_base: https://integrate.api.nvidia.com/v1
+      api_key: os.environ/NVIDIA_NIM_API_KEY_A
+  # ---- Account B: failover pool (manual failover only — no automatic crossover) ----
+  - model_name: ns-reason-b
+    litellm_params:
+      model: openai/nvidia/nemotron-3.5-super-vl-120b-a12b
+      api_base: https://integrate.api.nvidia.com/v1
+      api_key: os.environ/NVIDIA_NIM_API_KEY_B
+
+router_settings:
+  num_retries: 0
+  # No fallbacks. No retries. If a deployment fails, the call fails and the
+  # broker records it. Human decides whether to fail over accounts.
+
+general_settings:
+  master_key: os.environ/LITELLM_API_KEY
+  # Cache off: cached responses would desync broker accounting.
+  cache: false

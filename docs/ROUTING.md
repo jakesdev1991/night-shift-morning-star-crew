@@ -1,0 +1,67 @@
+# Model routing: Omega vs SafetyBroker vs LiteLLM
+
+Three layers, three jobs. Do not let them blur.
+
+| Layer | Owns | Never does |
+|---|---|---|
+| Omega (agents) | What work needs doing, which role does it | Spend authority |
+| SafetyBroker | Whether the call may happen, budget, 40 RPM, reservations, audit | Pick the model |
+| LiteLLM proxy | Which deployment serves a model alias, provider adapters | Retry, fall back, or reroute across accounts |
+
+## Enforced invariants (code + tests)
+
+1. **One financial authority.** LiteLLM has no budget semantics here. Every
+   stage provider — direct NIM or LiteLLM — is wrapped by `brokeredProvider`
+   before use. There is no code path to a provider that skips the broker.
+2. **No invisible retries.** `lintLitellmProxyConfig` rejects proxy configs
+   with `num_retries > 0`, any `fallbacks`/`default_fallbacks`, or
+   `allowed_fails > 0`. Route tables reject smuggled `num_retries`/
+   `fallbacks`/`allowed_fails` keys. `deploy/litellm-config.yaml` ships clean.
+3. **Account isolation.** Routes name an account pool (`A`, `B`, `default`).
+   Crossing pools requires an explicit config edit, never an automatic
+   failover. The two NVIDIA accounts are separate pools in the shipped config.
+4. **No silent quality downgrade.** An economy model may only take a stage
+   because the route table says so (`reason` is mandatory). A failed
+   structured response goes through the repair pass at the same tier, never
+   a different tier.
+5. **Routing is evidence.** Every stage emits a `route.decision` event
+   (backend, model, account, maxOutputTokens) into the run log when
+   `onRouteDecision` is wired (the smoke runner wires it).
+
+## Wiring
+
+- Default routes are unchanged behavior: all three stages direct to
+  `nvidia/nemotron-3.5-super-vl-120b-a12b` (proposal 1500 / critique 700 /
+  synthesis 2048 output tokens).
+- Override via `NIGHT_SHIFT_ROUTES` JSON, e.g. route proposals to the
+  LiteLLM pool:
+
+```json
+{
+  "proposal":  {"backend":"litellm","model":"ns-reason-a","account":"A","maxOutputTokens":1500,"reason":"cheap pool for proposals"},
+  "critique":  {"backend":"litellm","model":"ns-reason-a","account":"A","maxOutputTokens":700,"reason":"cheap pool for critiques"},
+  "synthesis": {"backend":"direct","model":"nvidia/nemotron-3.5-super-vl-120b-a12b","account":"default","maxOutputTokens":2048,"reason":"best model for synthesis"}
+}
+```
+
+- LiteLLM proxy: copy `deploy/litellm-config.yaml`, set `NVIDIA_NIM_API_KEY_A`
+  and `NVIDIA_NIM_API_KEY_B` in the proxy's environment, set `LITELLM_API_KEY`
+  for the proxy master key, point `LITELLM_BASE_URL` at the proxy
+  (default `http://127.0.0.1:4000`), and put a scoped proxy key in
+  `LITELLM_API_KEY` for this repo.
+- `parseRoutes` fails closed on any structural problem; `createLiteLLMProvider`
+  refuses a base URL with embedded credentials and non-http(s) schemes, and
+  refuses a missing API key.
+- The broker does not know the proxy's internal deployments. It books
+  against the route alias at the route's `maxOutputTokens` cap; the proxy
+  must be configured so a single request maps to exactly one upstream call.
+
+## What this does NOT do yet
+
+- No per-request latency/token telemetry from the proxy is reconciled
+  against broker reservations. Broker accounting remains reservation-based;
+  the $ figure from the broker is not provider-invoice truth.
+- No automatic cost-based routing. Route changes are human edits to
+  `NIGHT_SHIFT_ROUTES`.
+- LiteLLM has not been run live in this environment. Config lint and
+  construction paths are unit-tested only.

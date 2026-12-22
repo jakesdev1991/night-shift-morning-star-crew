@@ -3,6 +3,7 @@ import { createGatewayProvider } from "../src/crew/omega.ts";
 import { createBrokeredEvolution } from "../src/lab/brokered-evolution.ts";
 import { runEvolutionMission } from "../src/lab/mission.ts";
 import { RunLog, verifyRunLog } from "../src/evidence/run-log.ts";
+import { loadRoutes } from "../src/routing/model-routing.ts";
 import { morningReportFromRunLog } from "../src/reporting/run-report.ts";
 import { writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
@@ -19,7 +20,14 @@ const started = new Date().toISOString();
 await runLog.append("smoke.start", { summary: "supervised live smoke, native Omega evolution, no Tirion", model: process.env.OMEGA_MODEL });
 let outcome = "unknown";
 try {
-  const evolution = createBrokeredEvolution({ broker, provider: createGatewayProvider(), cwd: process.cwd() });
+  const routes = loadRoutes();
+  const evolution = createBrokeredEvolution({
+    broker,
+    provider: createGatewayProvider(),
+    cwd: process.cwd(),
+    routes,
+    onRouteDecision: (d) => { void runLog.append("route.decision", d); },
+  });
   const result = await runEvolutionMission({
     mission: { kind: "evolution", goal: "Improve run-log evidence quality in src/evidence/run-log.ts and src/reporting/run-report.ts without changing public APIs", baseCommit },
     memory: { recall: async () => [] },

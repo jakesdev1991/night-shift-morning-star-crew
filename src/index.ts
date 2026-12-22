@@ -92,3 +92,6 @@ export { verifyCandidateSonar } from "./verification/candidate-sonar.ts";
 export type { SonarVerification, SonarVerifyOptions } from "./verification/candidate-sonar.ts";
 export { bwrapAvailable, resolveSandbox, sandboxCommand } from "./execution/sandbox.ts";
 export { createSandboxedTirionExecutor, buildTirionSandboxArgs } from "./execution/tirion-sandbox.ts";
+export { loadRoutes, parseRoutes, DEFAULT_ROUTES } from "./routing/model-routing.ts";
+export type { RouteSet, RoutePolicy, RouteStage, RouteBackend, AccountPool } from "./routing/model-routing.ts";
+export { createLiteLLMProvider, lintLitellmProxyConfig, assertLiteLLMBaseUrl } from "./routing/litellm.ts";

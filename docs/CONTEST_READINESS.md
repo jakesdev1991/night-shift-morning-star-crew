@@ -97,6 +97,16 @@ addressable in PR targeting token waste and settlement proof:
 - Still true: critique and synthesis have NOT been exercised live;
   six-hour run not started; candidate implementation (Tirion) out of scope.
 
+## Routing layer (Dec 21, late)
+
+Optional LiteLLM routing behind the broker landed (src/routing/): Omega picks
+the work, SafetyBroker decides whether and whether it is affordable, LiteLLM
+may only choose which deployment serves a stage — never retries, fallbacks,
+or cross-account failover (enforced by lint + route validation; see
+docs/ROUTING.md). Defaults are unchanged (all stages direct NIM). No live
+LiteLLM traffic has been run; accounting remains reservation-based, not
+provider-invoice-true.
+
 ## Highest-priority blockers (engineering-first audit)
 
 1. **Per-call spend enforcement** — the Omega wrapper now retains the
