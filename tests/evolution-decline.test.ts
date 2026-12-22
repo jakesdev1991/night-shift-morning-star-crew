@@ -73,7 +73,7 @@ test("broker hard-stop errors are not retried", async () => {
     onEvent: () => {},
   });
   await assert.rejects(() => runOmegaEvolution(deps as never), /insufficient proposals|hard stop/);
-  assert.equal(calls, 5, "each role called exactly once; no retries on budget hard stop");
+  assert.equal(calls, 1, "fatal hard stop ends the round; remaining roles never start");
 });
 
 test("propose repairs a malformed first response instead of burning a full retry", async () => {
