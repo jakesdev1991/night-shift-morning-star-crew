@@ -89,7 +89,7 @@ test("propose repairs a malformed first response instead of burning a full retry
       return JSON.stringify({ summary: "ok", changes: [{ path: "src/b.ts", description: "d" }], risks: [], evidenceRefs: ["src/b.ts"] });
     },
   });
-  const proposal = await evo.propose("architect", "ctx");
+  const proposal = await evo.propose("architect", "ctx src/b.ts");
   assert.equal(proposal.summary, "ok");
   assert.equal(calls, 2);
 });
@@ -143,7 +143,7 @@ test("broker hard-stop errors are not retried inside propose", async () => {
     directModel: "nvidia/nemotron-3.5-super-vl-120b-a12b",
     runAgent: async () => { calls += 1; throw new Error("broker hard stop: budget exhausted"); },
   });
-  await assert.rejects(() => evo.propose("architect", "ctx"), /hard stop/);
+  await assert.rejects(() => evo.propose("architect", "ctx src/b.ts"), /hard stop/);
   assert.equal(calls, 1);
 });
 

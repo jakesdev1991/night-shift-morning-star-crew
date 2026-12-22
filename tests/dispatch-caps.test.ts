@@ -48,24 +48,24 @@ function fakeEvolution(dispatchCaps: Parameters<typeof createBrokeredEvolution>[
 
 test("per-role dispatch cap fails closed before the provider is called again", async () => {
   const { evo, events, calls } = fakeEvolution({ perRole: { proposal: 1 } });
-  const first = await evo.propose("architect", "ctx");
+  const first = await evo.propose("architect", "ctx src/b.ts");
   assert.equal(first.summary, "s");
   assert.equal(calls(), 1);
-  await assert.rejects(() => evo.propose("architect", "ctx"), /dispatch cap exceeded/);
+  await assert.rejects(() => evo.propose("architect", "ctx src/b.ts"), /dispatch cap exceeded/);
   assert.equal(calls(), 1, "capped call must never reach the provider");
   const capEvent = events.find((e) => e.outcome === "error" && String(e.error).includes("dispatch cap"));
   assert.ok(capEvent, "cap refusal must be recorded as dispatch evidence");
   assert.match(String(capEvent.agentId), /architect/);
   // A different role still has its own allowance.
-  const other = await evo.propose("performance", "ctx");
+  const other = await evo.propose("performance", "ctx src/b.ts");
   assert.equal(other.summary, "s");
   assert.equal(calls(), 2);
 });
 
 test("per-stage dispatch cap bounds the whole stage across roles", async () => {
   const { evo, calls } = fakeEvolution({ perRole: { proposal: 99 }, perStage: { proposal: 1 } });
-  await evo.propose("architect", "ctx");
-  await assert.rejects(() => evo.propose("performance", "ctx"), /dispatch cap exceeded: stage proposal/);
+  await evo.propose("architect", "ctx src/b.ts");
+  await assert.rejects(() => evo.propose("performance", "ctx src/b.ts"), /dispatch cap exceeded: stage proposal/);
   assert.equal(calls(), 1);
 });
 
@@ -153,7 +153,25 @@ test("shipped runners wire goal context, intelligence, and dispatch evidence", a
 
 test("roles are never offered ask_agent delegation tools", async () => {
   const { evo, toolNames } = fakeEvolution(undefined);
-  await evo.propose("architect", "ctx");
+  await evo.propose("architect", "ctx src/b.ts");
   assert.ok(!toolNames.includes("ask_agent"), `delegation tool leaked: ${toolNames.join(",")}`);
   assert.ok(!toolNames.includes("ask_agent_result"));
+});
+
+test("hallucinated proposal paths are rejected and repaired", async () => {
+  let calls = 0;
+  const evo = createBrokeredEvolution({
+    broker: null as never,
+    provider: { id: "fake" } as never,
+    cwd: ".",
+    directModel: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+    runAgent: async () => {
+      calls += 1;
+      const path = calls === 1 ? "src/gateway/invented.ts" : "src/b.ts";
+      return JSON.stringify({ summary: "s", changes: [{ path, description: "d" }], risks: [], evidenceRefs: [path] });
+    },
+  });
+  const proposal = await evo.propose("architect", "MISSION GOAL: fix src/b.ts");
+  assert.equal(proposal.changes[0].path, "src/b.ts");
+  assert.equal(calls, 2, "invented path must trigger exactly one repair");
 });

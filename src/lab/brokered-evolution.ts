@@ -39,7 +39,7 @@ function fatal(error: unknown): Error {
   return wrapped;
 }
 
-function parseProposal(raw: unknown): Omit<OmegaProposal, "id" | "role"> {
+function parseProposal(raw: unknown, context = ""): Omit<OmegaProposal, "id" | "role"> {
   const o = raw as Record<string, unknown>;
   // A role may explicitly decline: concrete, honest "no change justified".
   if (o?.decline === true) {
@@ -59,6 +59,16 @@ function parseProposal(raw: unknown): Omit<OmegaProposal, "id" | "role"> {
     return { path: asString(cc?.path, `changes[${i}].path`), description: asString(cc?.description, `changes[${i}].description`) };
   });
   if (parsedChanges.length === 0) throw new Error("proposal.changes must not be empty (or decline explicitly with {\"decline\": true, \"reason\": string})");
+  // Hallucinated paths are not evidence. Every changed path must be named
+  // in the mission context the role was actually given (proven live
+  // 2026-12-22: invented src/gateway/*.ts and *.go paths).
+  if (context) {
+    for (const change of parsedChanges) {
+      if (!context.includes(change.path)) {
+        throw new Error(`proposal path not in mission context: ${change.path} (use only files named in the context, or decline)`);
+      }
+    }
+  }
   return {
     summary: asString(o.summary, "summary"),
     changes: parsedChanges,
@@ -342,21 +352,34 @@ export function createBrokeredEvolution(options: {
 
   return {
     propose: async (role, context) => {
-      const prompt = `MISSION CONTEXT:\n${context}\n\nPropose your solution as JSON. If you can name a concrete change, return {"summary":string,"changes":[{"path":string,"description":string}],"risks":string[],"evidenceRefs":string[]} with a NON-EMPTY changes array. If genuinely nothing is worth changing, return {"decline":true,"reason":string} — do not invent changes.`;
+      const prompt = `MISSION CONTEXT:\n${context}\n\nPropose your solution as JSON. Every changes path MUST be a file named in the MISSION CONTEXT above; invented paths are rejected. If you can name a concrete change, return {"summary":string,"changes":[{"path":string,"description":string}],"risks":string[],"evidenceRefs":string[]} with a NON-EMPTY changes array. If genuinely nothing is worth changing, return {"decline":true,"reason":string} — do not invent changes.`;
       try {
-        return parseProposal(await call("proposal", prompt, role));
+        return parseProposal(await call("proposal", prompt, role), context);
       } catch (error) {
         if ((error as { fatal?: boolean }).fatal) throw error;
         const repair = `Your previous response was invalid: ${(error as Error).message}\n\nReply with ONLY the corrected JSON object for the same task. Either a complete proposal with a non-empty changes array, or {"decline":true,"reason":string}. No prose.`;
-        return parseProposal(await call("proposal", repair, role));
+        return parseProposal(await call("proposal", repair, role), context);
       }
     },
-    critique: async (critic, proposal, context) =>
-      parseCritique(await call("critique", `${PEER_REVIEW_BRIEF}\n\nCONTEXT:\n${context}\n\nPROPOSAL (${proposal.role}):\n${JSON.stringify(proposal)}\n\nRespond as JSON: {"weaknesses":string[],"missingConsiderations":string[],"citations":string[],"verdict":"support"|"challenge"|"reject"}`, critic)),
-    synthesize: async (proposals, critiques, context) =>
-      parseSynthesis(
-        await call("synthesis", `${SYNTHESIS_BRIEF}\n\nCONTEXT:\n${context}\n\nPROPOSALS:\n${JSON.stringify(proposals)}\n\nCRITIQUES:\n${JSON.stringify(critiques)}\n\nRespond as JSON: {"variants":[{"kind":"standalone"|"synthesized"|"minimal-risk"|"high-impact","description":string,"parentProposalIds":string[],"retained":string[],"discarded":string[],"combined":string[],"rationale":string}]}`),
-        proposals,
-      ),
+    critique: async (critic, proposal, context) => {
+      const prompt = `${PEER_REVIEW_BRIEF}\n\nCONTEXT:\n${context}\n\nPROPOSAL (${proposal.role}):\n${JSON.stringify(proposal)}\n\nRespond as JSON: {"weaknesses":string[],"missingConsiderations":string[],"citations":string[],"verdict":"support"|"challenge"|"reject"}`;
+      try {
+        return parseCritique(await call("critique", prompt, critic));
+      } catch (error) {
+        if ((error as { fatal?: boolean }).fatal) throw error;
+        const repair = `Your previous response was invalid: ${(error as Error).message}\n\nReply with ONLY the corrected JSON object: {"weaknesses":string[],"missingConsiderations":string[],"citations":string[],"verdict":"support"|"challenge"|"reject"}. No prose.`;
+        return parseCritique(await call("critique", repair, critic));
+      }
+    },
+    synthesize: async (proposals, critiques, context) => {
+      const prompt = `${SYNTHESIS_BRIEF}\n\nCONTEXT:\n${context}\n\nPROPOSALS:\n${JSON.stringify(proposals)}\n\nCRITIQUES:\n${JSON.stringify(critiques)}\n\nRespond as JSON: {"variants":[{"kind":"standalone"|"synthesized"|"minimal-risk"|"high-impact","description":string,"parentProposalIds":string[],"retained":string[],"discarded":string[],"combined":string[],"rationale":string}]}`;
+      try {
+        return parseSynthesis(await call("synthesis", prompt), proposals);
+      } catch (error) {
+        if ((error as { fatal?: boolean }).fatal) throw error;
+        const repair = `Your previous response was invalid: ${(error as Error).message}\n\nReply with ONLY the corrected JSON object for the same synthesis task, parentProposalIds drawn from: ${proposals.map((p) => p.id).join(", ")}. No prose.`;
+        return parseSynthesis(await call("synthesis", repair), proposals);
+      }
+    },
   };
 }

@@ -144,9 +144,9 @@ export function parseRoutes(json: string, options: ParseOptions = {}): RouteSet 
 }
 
 export const DEFAULT_ROUTES: RouteSet = {
-  proposal: { backend: "direct", model: "nvidia/nemotron-3.5-super-vl-120b-a12b", account: "default", maxOutputTokens: 1500, reason: "direct NIM path; proven in supervised smoke" },
-  critique: { backend: "direct", model: "nvidia/nemotron-3.5-super-vl-120b-a12b", account: "default", maxOutputTokens: 700, reason: "direct NIM path; critiques are short" },
-  synthesis: { backend: "direct", model: "nvidia/nemotron-3.5-super-vl-120b-a12b", account: "default", maxOutputTokens: 2048, reason: "synthesis needs the strongest available reasoning" },
+  proposal: { backend: "direct", model: "nvidia/nemotron-3.5-super-vl-120b-a12b", account: "default", maxOutputTokens: 4096, reason: "reasoning model: 1500 truncated live, forcing continuation turns" },
+  critique: { backend: "direct", model: "nvidia/nemotron-3.5-super-vl-120b-a12b", account: "default", maxOutputTokens: 2048, reason: "reasoning model: 700 truncated every critique live (length)" },
+  synthesis: { backend: "direct", model: "nvidia/nemotron-3.5-super-vl-120b-a12b", account: "default", maxOutputTokens: 4096, reason: "synthesis JSON truncated at 2048 live; reasoning needs headroom" },
 };
 
 /** Load routes from env JSON, falling back to defaults. Fails closed on malformed JSON. */
