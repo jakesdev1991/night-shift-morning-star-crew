@@ -47,6 +47,12 @@ export async function morningReportFromRunLog(logPath: string, options: RunRepor
   if (retries) notes.push(`${retries} proposal retry${retries === 1 ? "" : "ies"} recorded`);
   const verification = await verifyRunLog(logPath);
   notes.push(`run log integrity: ${verification.valid ? "VALID" : `INVALID (${verification.errors.join("; ")})`}, ${verification.events} events`);
+  if (!verification.valid) {
+    // Never present events from a broken chain as completed work. Keep the
+    // raw failure visible, but downgrade all event-derived successes.
+    completed.length = 0;
+    failed.unshift(`run log integrity failure: ${verification.errors.join("; ")}`);
+  }
   if (events.length === 0) failed.push("run log empty: nothing was recorded");
   const input: MorningReportInput = {
     runStartedAt: events[0]?.at ?? "unknown",
