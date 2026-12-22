@@ -65,6 +65,17 @@ export interface SynthesisOutput {
   originals: OmegaProposal[];
 }
 
+export interface RoleContextArgs {
+  stage: "propose" | "critique" | "synthesize";
+  role: OmegaRole;
+  goal: string;
+  activeProposalCount: number;
+  proposal?: OmegaProposal;
+  proposals?: OmegaProposal[];
+  critiques?: PeerCritique[];
+  signal?: AbortSignal;
+}
+
 export interface EvolutionRoundsDeps {
   mission: { kind: "repair" | "evolution"; goal: string; baseCommit: string };
   /** Bounded, symbol-aware context (see src/intelligence/context-builder.ts). */
@@ -85,6 +96,13 @@ export interface EvolutionRoundsDeps {
    * receives the shared `context` exactly as before.
    */
   contextFor?: (stage: "propose" | "critique", role: OmegaRole, proposal?: OmegaProposal) => Promise<string>;
+  /**
+   * Role-specific context builder for ALL stages (propose, critique,
+   * synthesize). Takes precedence over contextFor and the shared context.
+   * Mission wires the Forge-backed builder (src/forge/role-context.ts);
+   * progressive expansion uses activeProposalCount.
+   */
+  roleContext?: (args: RoleContextArgs) => Promise<string>;
   /**
    * Independent citation verifier (Forge evidence ledger). Defaults to Forge's
    * file/range/content-hash verifier over repoRoot when absent.
@@ -270,9 +288,14 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
     let lastError: unknown;
     for (let attempt = 1; attempt <= 2; attempt += 1) {
       try {
-        // Per-role context (PR7) when a provider is supplied; otherwise the
-        // shared mission context is used exactly as before.
-        const roleContext = deps.contextFor ? await deps.contextFor("propose", role) : context;
+        // Role-specific context when a builder/provider is supplied; otherwise
+        // the shared mission context is used exactly as before. PR7: roleContext
+        // (all stages) takes precedence over contextFor (propose/critique only).
+        const roleContext = deps.roleContext
+          ? await deps.roleContext({ stage: "propose", role, goal: deps.mission.goal, activeProposalCount: OMEGA_ROLES.length, signal: deps.signal })
+          : deps.contextFor
+            ? await deps.contextFor("propose", role)
+            : context;
         const raw = await deps.propose(role, roleContext);
         const proposal = { ...raw, id: `proposal-${role}`, role };
         if (!proposal.declined) {
@@ -397,7 +420,11 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
       jobs.push({
         id: key,
         run: async (signal) => {
-          const critiqueContext = deps.contextFor ? await deps.contextFor("critique", critic, proposal) : context;
+          const critiqueContext = deps.roleContext
+            ? await deps.roleContext({ stage: "critique", role: critic, goal: deps.mission.goal, activeProposalCount: active.length, proposal, signal })
+            : deps.contextFor
+              ? await deps.contextFor("critique", critic, proposal)
+              : context;
           const raw = await deps.critique(critic, proposal, critiqueContext, { signal });
           const critique: PeerCritique = { ...raw, proposalId: proposal.id, criticRole: critic };
           const { kept, dropped } = partitionCitations(critique.citations, repoRoot);
@@ -599,7 +626,16 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
     synthesis = priorSynthesis;
     reused = true;
   } else {
-    synthesis = await deps.synthesize(active, critiques, context, evidenceSummary);
+    // PR7: synthesis receives its own repository evidence pack (all active
+    // proposals' changed paths, interfaces, callers/tests) when a roleContext
+    // builder is wired; otherwise the shared context as before.
+    const synthesisContext = deps.roleContext
+      ? await deps.roleContext({
+        stage: "synthesize", role: "architect", goal: deps.mission.goal, activeProposalCount: active.length,
+        proposals: active, critiques, signal: deps.signal,
+      })
+      : context;
+    synthesis = await deps.synthesize(active, critiques, synthesisContext, evidenceSummary);
     if (JSON.stringify(synthesis.originals) !== JSON.stringify(active)) {
       throw new Error("synthesis must preserve the original proposals verbatim");
     }
