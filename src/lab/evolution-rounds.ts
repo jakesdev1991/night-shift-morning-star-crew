@@ -145,6 +145,9 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
   if (!mission.goal.trim() || !mission.baseCommit.trim()) {
     throw new Error("mission requires a goal and base commit");
   }
+  if (typeof onEvent !== "function") {
+    throw new Error("mandatory audit event sink is required; refusing unaudited evolution");
+  }
   const emit = async (type: string, data: Record<string, unknown>) => {
     // The run log is mandatory audit evidence, not best-effort telemetry.
     // If the sink fails, stop before the mission can claim success.
