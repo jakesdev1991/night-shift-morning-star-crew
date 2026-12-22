@@ -75,3 +75,21 @@ test("empty log produces a report that flags missing evidence", async () => {
   const report = await morningReportFromRunLog(path, { budgetTokensUsed: 0, budgetUsdUsed: 0 });
   assert.match(report, /nothing was recorded/);
 });
+
+
+test("morning report does not trust completed events from a tampered hash chain", async () => {
+  const dir = await tempDir();
+  const path = join(dir, "tampered.jsonl");
+  const log = new RunLog(path, "run-tampered");
+  await log.append("mission.start", { summary: "test mission" });
+  await log.append("step.done", { summary: "claim of success" });
+  const lines = (await readFile(path, "utf8")).trimEnd().split("\\n");
+  const event = JSON.parse(lines[1]);
+  event.data = { summary: "forged success" };
+  lines[1] = JSON.stringify(event);
+  await writeFile(path, lines.join("\\n") + "\\n");
+  const report = await morningReportFromRunLog(path, { budgetTokensUsed: 10, budgetUsdUsed: 0.01 });
+  assert.match(report, /run log integrity failure/);
+  assert.doesNotMatch(report, /forged success/);
+  assert.doesNotMatch(report, /claim of success/);
+});
