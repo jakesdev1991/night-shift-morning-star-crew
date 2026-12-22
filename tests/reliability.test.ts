@@ -4,6 +4,9 @@ import { runOmegaEvolution } from "../src/lab/evolution-rounds.ts";
 import { runEvolutionMission } from "../src/lab/mission.ts";
 import { SafetyBroker } from "../src/safety/broker.ts";
 import type { CandidateEvaluation } from "../src/lab/tournament.ts";
+import { fourVariants, repoFixture } from "./fixtures.ts";
+
+const fixtureRoot = await repoFixture();
 
 const passingEval: CandidateEvaluation = {
   gates: [
@@ -18,19 +21,18 @@ const passingEval: CandidateEvaluation = {
 const baseDeps = (overrides: Record<string, unknown> = {}) => ({
   mission: { kind: "evolution" as const, goal: "improve reliability", baseCommit: "abc123" },
   context: "ctx",
+  repoRoot: fixtureRoot,
+  onEvent: () => {},
   propose: async (role: string) => ({
     summary: `${role} proposal`,
     changes: [{ path: "src/b.ts", description: "change" }],
-    risks: [],
-    evidenceRefs: ["src/b.ts"],
+    risks: [], evidenceRefs: ["src/b.ts"],
   }),
   critique: async () => ({
     weaknesses: ["w"], missingConsiderations: [], citations: ["src/b.ts"], verdict: "challenge" as const,
   }),
   synthesize: async (proposals: Array<{ id: string }>) => ({
-    variants: [
-      { kind: "synthesized" as const, description: "combo", parentProposalIds: [proposals[0].id], retained: [], discarded: [], combined: [], rationale: "r" },
-    ],
+    variants: fourVariants(proposals),
     originals: proposals as never,
   }),
   evaluate: async () => passingEval,

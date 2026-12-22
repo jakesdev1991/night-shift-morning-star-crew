@@ -2,6 +2,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { runOmegaEvolution, OMEGA_ROLES, type EvolutionRoundsDeps } from "../src/lab/evolution-rounds.ts";
 import type { CandidateEvaluation } from "../src/lab/tournament.ts";
+import { fileURLToPath } from "node:url";
+import { symlink } from "node:fs/promises";
+import { join } from "node:path";
+import { repoFixture, fourVariants } from "./fixtures.ts";
+
+const REPO_ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 const passingEval: CandidateEvaluation = {
   gates: [
@@ -17,12 +23,13 @@ function makeDeps(overrides: Partial<EvolutionRoundsDeps> = {}): EvolutionRounds
   return {
     mission: { kind: "evolution", goal: "improve checkpoint recovery", baseCommit: "abc123" },
     context: "src/persistence/checkpoints.ts: ...",
+    repoRoot: REPO_ROOT,
     onEvent: async () => {},
     propose: async (role) => ({
       summary: `${role} proposal`,
       changes: [{ path: "src/a.ts", description: `${role} change` }],
       risks: ["some risk"],
-      evidenceRefs: ["src/a.ts"],
+      evidenceRefs: ["src/lab/evolution-rounds.ts"],
     }),
     critique: async () => ({
       weaknesses: ["thin on rollback"],
@@ -196,4 +203,133 @@ test("synthesis must provide all four distinct strategy variants", async () => {
 test("evolution refuses to run without an audit event sink", async () => {
   const deps = makeDeps({ onEvent: undefined });
   await assert.rejects(() => runOmegaEvolution(deps), /mandatory audit event sink is required/);
+});
+
+test("evolution refuses to run without an explicit repository root", async () => {
+  const deps = makeDeps({ repoRoot: "" });
+  await assert.rejects(() => runOmegaEvolution(deps), /repoRoot is required/);
+});
+
+test("proposal evidence refs must resolve to repository files", async () => {
+  let calls = 0;
+  const deps = makeDeps({
+    propose: async (role) => {
+      calls += 1;
+      return {
+        summary: `${role} proposal`,
+        changes: [{ path: "src/a.ts", description: "change" }],
+        risks: [],
+        evidenceRefs: ["src/invented-file.ts", "makeDeps"],
+      };
+    },
+  });
+  await assert.rejects(() => runOmegaEvolution(deps), /insufficient proposals.*without verifiable evidence refs/s);
+  assert.equal(calls, 10, "each of five roles is retried once on invalid evidence");
+});
+
+test("bare-symbol proposal evidence refs are dropped and logged when a file ref backs them", async () => {
+  const events: Array<{ type: string; data: Record<string, unknown> }> = [];
+  const deps = makeDeps({
+    propose: async (role) => ({
+      summary: `${role} proposal`,
+      changes: [{ path: "src/a.ts", description: `${role} change` }],
+      risks: [],
+      evidenceRefs: ["src/lab/evolution-rounds.ts", "makeDeps", "runOmegaEvolution"],
+    }),
+    onEvent: (type, data) => { events.push({ type, data }); },
+  });
+  const result = await runOmegaEvolution(deps);
+  assert.equal(result.proposals.length, OMEGA_ROLES.length);
+  for (const proposal of result.proposals) assert.deepEqual(proposal.evidenceRefs, ["src/lab/evolution-rounds.ts"]);
+  assert.equal(events.filter((e) => e.type === "evolution.evidence_dropped").length, OMEGA_ROLES.length);
+});
+
+test("line-range citations are validated against the file length", async () => {
+  const deps = makeDeps({
+    critique: async () => ({
+      weaknesses: ["thin on rollback"],
+      missingConsiderations: [],
+      citations: ["src/lab/evolution-rounds.ts#L1-L3"],
+      verdict: "challenge",
+    }),
+  });
+  const result = await runOmegaEvolution(deps);
+  assert.equal(result.critiques.length, 20);
+  const inverted = makeDeps({
+    critique: async () => ({
+      weaknesses: ["thin on rollback"],
+      missingConsiderations: [],
+      citations: ["src/lab/evolution-rounds.ts#L5-L2"],
+      verdict: "challenge",
+    }),
+  });
+  await assert.rejects(() => runOmegaEvolution(inverted), /without citations/);
+});
+
+test("symlink citations cannot escape the repository root", async () => {
+  const outside = await repoFixture({ "escape.ts": "export const escape = 1;\n" });
+  const inside = await repoFixture({ "src/real.ts": "export const real = 1;\n" });
+  await symlink(join(outside, "escape.ts"), join(inside, "src", "escape.ts"));
+  const deps = makeDeps({
+    repoRoot: inside,
+    propose: async (role) => ({
+      summary: `${role} proposal`,
+      changes: [{ path: "src/real.ts", description: "change" }],
+      risks: [],
+      evidenceRefs: ["src/real.ts"],
+    }),
+    critique: async () => ({
+      weaknesses: ["claim"],
+      missingConsiderations: [],
+      citations: ["src/escape.ts", "src/real.ts"],
+      verdict: "challenge",
+    }),
+  });
+  const result = await runOmegaEvolution(deps);
+  for (const critique of result.critiques) assert.deepEqual(critique.citations, ["src/real.ts"]);
+});
+
+test("peer review quorum is configurable and bounds-checked", async () => {
+  const deps = makeDeps({
+    critique: async (critic) => {
+      if (critic === "adversarial") throw new Error("critic unavailable");
+      return { weaknesses: ["claim"], missingConsiderations: [], citations: ["src/lab/evolution-rounds.ts"], verdict: "challenge" };
+    },
+    minCritiquesPerProposal: 4,
+  });
+  await assert.rejects(() => runOmegaEvolution(deps), /received only 3\/4 successful critiques/);
+  await assert.rejects(() => runOmegaEvolution(makeDeps({ minCritiquesPerProposal: 0 })), /must be an integer in \[1, 4\]/);
+  await assert.rejects(() => runOmegaEvolution(makeDeps({ minCritiquesPerProposal: 5 })), /must be an integer in \[1, 4\]/);
+});
+
+test("critiques are never self-reviews and never duplicate a critic", async () => {
+  const result = await runOmegaEvolution(makeDeps());
+  const seen = new Set<string>();
+  for (const critique of result.critiques) {
+    const proposal = result.proposals.find((p) => p.id === critique.proposalId)!;
+    assert.notEqual(critique.criticRole, proposal.role, "a role must not review its own proposal");
+    const key = `${critique.proposalId}:${critique.criticRole}`;
+    assert.ok(!seen.has(key), `duplicate critique ${key}`);
+    seen.add(key);
+  }
+  assert.equal(seen.size, OMEGA_ROLES.length * (OMEGA_ROLES.length - 1));
+});
+
+test("declined proposals never become synthesis parents or candidates", async () => {
+  const deps = makeDeps({
+    propose: async (role) => {
+      if (role === "performance" || role === "adversarial") {
+        return { summary: "nothing", changes: [], risks: [], evidenceRefs: [], declined: true, declineReason: "no win" };
+      }
+      return { summary: `${role} proposal`, changes: [{ path: "src/a.ts", description: "c" }], risks: [], evidenceRefs: ["src/lab/evolution-rounds.ts"] };
+    },
+    synthesize: async (proposals) => ({ variants: fourVariants(proposals), originals: proposals }),
+  });
+  const result = await runOmegaEvolution(deps);
+  const activeIds = new Set(result.activeProposals.map((p) => p.id));
+  for (const id of ["proposal-performance", "proposal-adversarial"]) assert.ok(!activeIds.has(id));
+  for (const critique of result.critiques) assert.ok(activeIds.has(critique.proposalId));
+  for (const variant of result.synthesis.variants) {
+    for (const parent of variant.parentProposalIds) assert.ok(activeIds.has(parent));
+  }
 });

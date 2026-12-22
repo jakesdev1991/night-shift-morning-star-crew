@@ -93,3 +93,61 @@ test("morning report does not trust completed events from a tampered hash chain"
   assert.doesNotMatch(report, /forged success/);
   assert.doesNotMatch(report, /claim of success/);
 });
+
+async function twoEventLog(name: string): Promise<{ path: string; lines: string[] }> {
+  const dir = await tempDir();
+  const path = join(dir, name);
+  const log = new RunLog(path, "run-integrity");
+  await log.append("mission.start", { summary: "test mission" });
+  await log.append("step.done", { summary: "claimed success" });
+  await log.append("mission.tournament", { status: "selected", winner: "c1", decisions: ["c1:eligible"] });
+  const lines = (await readFile(path, "utf8")).trimEnd().split("\n");
+  return { path, lines };
+}
+
+test("morning report fails closed on deleted events", async () => {
+  const { path, lines } = await twoEventLog("deleted.jsonl");
+  await writeFile(path, `${lines[0]}\n${lines[2]}\n`);
+  const report = await morningReportFromRunLog(path, { budgetTokensUsed: 0, budgetUsdUsed: 0 });
+  assert.match(report, /run log integrity failure/);
+  assert.match(report, /seq 3, expected 2/);
+  assert.doesNotMatch(report, /winning|winner selected/);
+});
+
+test("morning report fails closed on reordered events", async () => {
+  const { path, lines } = await twoEventLog("reordered.jsonl");
+  await writeFile(path, `${lines[0]}\n${lines[2]}\n${lines[1]}\n`);
+  const report = await morningReportFromRunLog(path, { budgetTokensUsed: 0, budgetUsdUsed: 0 });
+  assert.match(report, /run log integrity failure/);
+  assert.match(report, /prevHash mismatch/);
+  assert.doesNotMatch(report, /claimed success/);
+});
+
+test("morning report fails closed on an invalid hash", async () => {
+  const { path, lines } = await twoEventLog("badhash.jsonl");
+  const event = JSON.parse(lines[1]);
+  event.hash = "f".repeat(64);
+  lines[1] = JSON.stringify(event);
+  await writeFile(path, `${lines.join("\n")}\n`);
+  const report = await morningReportFromRunLog(path, { budgetTokensUsed: 0, budgetUsdUsed: 0 });
+  assert.match(report, /run log integrity failure/);
+  assert.match(report, /hash mismatch/);
+  assert.doesNotMatch(report, /claimed success/);
+});
+
+test("morning report fails closed on an unparseable line", async () => {
+  const { path, lines } = await twoEventLog("malformed.jsonl");
+  await writeFile(path, `${lines[0]}\n{not json\n${lines[1]}\n`);
+  const report = await morningReportFromRunLog(path, { budgetTokensUsed: 0, budgetUsdUsed: 0 });
+  assert.match(report, /run log integrity failure/);
+  assert.match(report, /unparseable JSON/);
+  assert.doesNotMatch(report, /claimed success/);
+});
+
+test("morning report fails closed when the log is missing", async () => {
+  const dir = await tempDir();
+  const report = await morningReportFromRunLog(join(dir, "absent.jsonl"), { budgetTokensUsed: 0, budgetUsdUsed: 0 });
+  assert.match(report, /run log integrity failure/);
+  assert.match(report, /unreadable or missing/);
+  assert.match(report, /\(nothing\)/);
+});

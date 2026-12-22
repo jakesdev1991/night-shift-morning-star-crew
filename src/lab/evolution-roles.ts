@@ -2,7 +2,7 @@ import type { OmegaRole } from "./evolution-rounds.ts";
 
 /** Role briefs for the five independent Omega proposers. */
 const CONTEXT_NOTE = "The user message contains MISSION CONTEXT: the goal, the base commit, and the actual contents of the target files. That is your evidence base — do not claim context, files, or requirements are missing. Decline only if those specific files genuinely need no change for the stated goal. ";
-const OUTPUT_CONTRACT = CONTEXT_NOTE + "Output contract: respond with ONLY JSON: {\"summary\": string, \"changes\": [{\"path\": string, \"description\": string}], \"risks\": string[], \"evidenceRefs\": string[]} with a NON-EMPTY changes array naming files from the mission context. Only if those files genuinely need no change, respond {\"decline\": true, \"reason\": string} instead. Never invent paths. Keep the JSON under 1200 tokens.";
+const OUTPUT_CONTRACT = CONTEXT_NOTE + "Output contract: respond with ONLY JSON: {\"summary\": string, \"changes\": [{\"path\": string, \"description\": string}], \"risks\": string[], \"evidenceRefs\": string[]} with a NON-EMPTY changes array naming files from the mission context. evidenceRefs MUST be repository file paths from the mission context (for example src/evidence/run-log.ts or src/evidence/run-log.ts#L10); bare symbol names are dropped and a proposal without at least one file-path evidenceRef is rejected. Only if those files genuinely need no change, respond {\"decline\": true, \"reason\": string} instead. Never invent paths. Keep the JSON under 1200 tokens.";
 
 export const OMEGA_ROLE_BRIEFS: Record<OmegaRole, string> = {
   architect:

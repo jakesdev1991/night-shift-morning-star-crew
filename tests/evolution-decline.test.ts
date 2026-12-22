@@ -7,6 +7,9 @@ import { runOmegaEvolution } from "../src/lab/evolution-rounds.ts";
 import { createBrokeredEvolution } from "../src/lab/brokered-evolution.ts";
 import { morningReportFromRunLog } from "../src/reporting/run-report.ts";
 import { RunLog } from "../src/evidence/run-log.ts";
+import { fourVariants, repoFixture } from "./fixtures.ts";
+
+const fixtureRoot = await repoFixture();
 
 const passingEval = async () => ({
   gates: [
@@ -21,6 +24,8 @@ const passingEval = async () => ({
 const baseDeps = (overrides: Record<string, unknown> = {}) => ({
   mission: { kind: "evolution" as const, goal: "improve reliability", baseCommit: "abc123" },
   context: "ctx",
+  repoRoot: fixtureRoot,
+  onEvent: () => {},
   propose: async (role: string) => ({
     summary: `${role} proposal`,
     changes: [{ path: "src/b.ts", description: "change" }],
@@ -29,9 +34,7 @@ const baseDeps = (overrides: Record<string, unknown> = {}) => ({
   }),
   critique: async () => ({ weaknesses: ["w"], missingConsiderations: [], citations: ["src/b.ts"], verdict: "challenge" as const }),
   synthesize: async (proposals: Array<{ id: string }>) => ({
-    variants: [
-      { kind: "synthesized" as const, description: "combo", parentProposalIds: [proposals[0].id], retained: [], discarded: [], combined: [], rationale: "r" },
-    ],
+    variants: fourVariants(proposals),
     originals: proposals as never,
   }),
   evaluate: passingEval,

@@ -10,6 +10,7 @@ import { verifyCandidateSonar } from "../src/verification/candidate-sonar.ts";
 import { bwrapAvailable, resolveSandbox, sandboxCommand } from "../src/execution/sandbox.ts";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { fourVariants } from "./fixtures.ts";
 
 const sh = promisify(execFile);
 
@@ -37,15 +38,15 @@ const canned = {
     verdict: "challenge" as const,
   }),
   synthesize: async (proposals: Array<{ id: string }>) => ({
-    variants: [
-      { kind: "synthesized" as const, description: "combo", parentProposalIds: proposals.map((p) => p.id), retained: ["a"], discarded: [], combined: ["a"], rationale: "best blend" },
-    ],
+    variants: fourVariants(proposals),
     originals: proposals as never,
   }),
 };
 
 test("native evolution path wins over planner and logs every stage", async () => {
   const dir = await mkdtemp(join(tmpdir(), "native-mission-"));
+  await mkdir(join(dir, "src"), { recursive: true });
+  await writeFile(join(dir, "src", "b.ts"), "export const b = 1;\n");
   const logPath = join(dir, "run.jsonl");
   const runLog = new RunLog(logPath, "run-native");
   const result = await runEvolutionMission({
@@ -53,8 +54,9 @@ test("native evolution path wins over planner and logs every stage", async () =>
     memory: { recall: async () => [] },
     plan: async () => { throw new Error("planner must not be called in native mode"); },
     evaluate: passingEval,
-    maxCandidates: 2,
+    maxCandidates: 4,
     native: canned,
+    repoRoot: dir,
     runLog,
   });
   assert.ok(result.evolution, "evolution result must be present");

@@ -55,8 +55,8 @@ export interface EvolutionRoundsDeps {
   mission: { kind: "repair" | "evolution"; goal: string; baseCommit: string };
   /** Bounded, symbol-aware context (see src/intelligence/context-builder.ts). */
   context: string;
-  /** Repository snapshot against which file citations are resolved. Defaults to process.cwd(). */
-  repoRoot?: string;
+  /** Repository snapshot against which file citations are resolved. Explicit; never process.cwd(). */
+  repoRoot: string;
   /** Minimum successful independent critiques required for each proposal (1–4; default 3). */
   minCritiquesPerProposal?: number;
   propose: (role: OmegaRole, context: string) => Promise<Omit<OmegaProposal, "id" | "role">>;
@@ -117,10 +117,10 @@ const FATAL_ERROR_RE = /hard stop|budget|reservation|kill switch|preflight/i;
  * bare symbols rejected the whole mission after 20/20 critiques completed.
  * A critique with claims but zero verifiable citations is still rejected.
  */
-function partitionCitations(c: PeerCritique, repoRoot: string): { kept: string[]; dropped: string[] } {
+function partitionCitations(citations: string[], repoRoot: string): { kept: string[]; dropped: string[] } {
   const kept: string[] = [];
   const dropped: string[] = [];
-  for (const citation of c.citations) {
+  for (const citation of citations) {
     (isVerifiableCitation(citation, repoRoot) ? kept : dropped).push(citation);
   }
   return { kept, dropped };
@@ -129,7 +129,7 @@ function partitionCitations(c: PeerCritique, repoRoot: string): { kept: string[]
 function validateCritique(c: PeerCritique, repoRoot: string): string[] {
   const problems: string[] = [];
   const claims = c.weaknesses.length + c.missingConsiderations.length;
-  const { kept } = partitionCitations(c, repoRoot);
+  const { kept } = partitionCitations(c.citations, repoRoot);
   if (claims > 0 && kept.length === 0) {
     problems.push(
       `critique of ${c.proposalId} by ${c.criticRole} makes claims without citations` +
@@ -148,12 +148,23 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
   if (typeof onEvent !== "function") {
     throw new Error("mandatory audit event sink is required; refusing unaudited evolution");
   }
+  const repoRoot = deps.repoRoot;
+  if (typeof repoRoot !== "string" || !repoRoot.trim()) {
+    throw new Error("repoRoot is required: citations are verified against an explicit repository root");
+  }
   const emit = async (type: string, data: Record<string, unknown>) => {
     // The run log is mandatory audit evidence, not best-effort telemetry.
-    // If the sink fails, stop before the mission can claim success.
-    await onEvent?.(type, data);
+    // If the sink fails, stop before the mission can claim success. Sink
+    // failures are marked fatal so retry logic never swallows them.
+    try {
+      await onEvent(type, data);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const wrapped = new Error(`audit sink failed: ${message}`) as Error & { fatal?: boolean };
+      wrapped.fatal = true;
+      throw wrapped;
+    }
   };
-  const repoRoot = deps.repoRoot ?? process.cwd();
   const minCritiquesPerProposal = deps.minCritiquesPerProposal ?? 3;
   if (!Number.isSafeInteger(minCritiquesPerProposal) || minCritiquesPerProposal < 1 || minCritiquesPerProposal > OMEGA_ROLES.length - 1) {
     throw new Error("minCritiquesPerProposal must be an integer in [1, 4]");
@@ -172,6 +183,20 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
       try {
         const raw = await deps.propose(role, context);
         const proposal = { ...raw, id: `proposal-${role}`, role };
+        if (!proposal.declined) {
+          // A proposal makes technical claims about repository files; at
+          // least one evidence reference must resolve to a real file in the
+          // snapshot. Bare-symbol refs are dropped and logged, never kept.
+          const { kept, dropped } = partitionCitations(proposal.evidenceRefs, repoRoot);
+          if (kept.length === 0) {
+            throw new Error(
+              `proposal ${proposal.id} makes technical claims without verifiable evidence refs` +
+                (proposal.evidenceRefs.length ? ` (none resolve to repository file paths; got: ${proposal.evidenceRefs.join(", ")})` : " (no evidenceRefs)"),
+            );
+          }
+          if (dropped.length) await emit("evolution.evidence_dropped", { id: proposal.id, role, dropped });
+          proposal.evidenceRefs = kept;
+        }
         if (attempt > 1) await emit("evolution.proposal_retry_succeeded", { role, attempt });
         return proposal;
       } catch (error) {
@@ -229,7 +254,7 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
       try {
         const raw = await deps.critique(critic, proposal, context);
         const critique: PeerCritique = { ...raw, proposalId: proposal.id, criticRole: critic };
-        const { kept, dropped } = partitionCitations(critique, repoRoot);
+        const { kept, dropped } = partitionCitations(critique.citations, repoRoot);
         critiques.push(critique);
         await emit("evolution.critique", { proposalId: proposal.id, critic, verdict: raw.verdict, citations: kept });
         if (dropped.length) {
@@ -252,7 +277,7 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
     throw new Error(`peer review rejected: ${peerReviewProblems.join("; ")}`);
   }
   // Validation passed on the originals; synthesis sees only repository-backed citations.
-  for (const critique of critiques) critique.citations = partitionCitations(critique, repoRoot).kept;
+  for (const critique of critiques) critique.citations = partitionCitations(critique.citations, repoRoot).kept;
 
   // Round 3 — synthesis; originals preserved verbatim by construction.
   const synthesis = await deps.synthesize(active, critiques, context);
