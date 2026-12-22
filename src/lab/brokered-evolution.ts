@@ -1,6 +1,8 @@
 import { agent, createOmega, type ModelProvider } from "@future-agi/omega-core";
 import type { SafetyBroker } from "../safety/broker.ts";
 import { brokeredProvider } from "../crew/brokered-provider.ts";
+import { DEFAULT_ROUTES, type RouteSet, type RouteStage } from "../routing/model-routing.ts";
+import { createLiteLLMProvider } from "../routing/litellm.ts";
 import { OMEGA_ROLE_BRIEFS, PEER_REVIEW_BRIEF, SYNTHESIS_BRIEF } from "./evolution-roles.ts";
 import type { OmegaRole, OmegaProposal, PeerCritique, SynthesisOutput } from "./evolution-rounds.ts";
 import { OMEGA_ROLES } from "./evolution-rounds.ts";
@@ -109,20 +111,47 @@ function parseSynthesis(raw: unknown, originals: OmegaProposal[]): SynthesisOutp
  * goes through the safety broker; spend is bounded by the broker reservation.
  * Output is parsed strictly and never trusted without validation.
  */
+export interface RouteDecision {
+  stage: RouteStage;
+  backend: "direct" | "litellm";
+  model: string;
+  account: string;
+  maxOutputTokens: number;
+}
+
 export function createBrokeredEvolution(options: {
   broker: SafetyBroker;
   provider: ModelProvider;
   cwd: string;
   /** Test seam: replaces the Omega round-trip. Production leaves this unset. */
   runAgent?: (role: string, input: string) => Promise<string>;
+  /** Stage routing table. Defaults to DEFAULT_ROUTES (direct NIM for all stages). */
+  routes?: RouteSet;
+  /** Required when any route uses the litellm backend. */
+  litellmBaseUrl?: string;
+  /** Called once per stage at construction with the resolved routing decision. */
+  onRouteDecision?: (decision: RouteDecision) => void;
 }): BrokeredEvolution {
   const { broker, provider, cwd } = options;
+  const routes = options.routes ?? DEFAULT_ROUTES;
   const ids = Object.fromEntries(OMEGA_ROLES.map((r) => [r, `omega-${r}`])) as Record<OmegaRole, string>;
-  // Per-stage output budgets: proposals and critiques are small structured
-  // artifacts; synthesis needs more room. Unbounded outputs waste quota.
-  const proposalProvider = brokeredProvider(provider, broker, "evolution-propose", { maxOutputTokens: 1500 });
-  const critiqueProvider = brokeredProvider(provider, broker, "evolution-critique", { maxOutputTokens: 700 });
-  const synthProvider = brokeredProvider(provider, broker, "evolution-synthesize", { maxOutputTokens: 2048 });
+  // Per-stage providers from the routing table; every route still goes
+  // through the broker. LiteLLM is a routing/adapter layer, never a spend
+  // authority.
+  const stageProvider = (stage: RouteStage): ModelProvider => {
+    const route = routes[stage];
+    let raw: ModelProvider;
+    if (route.backend === "litellm") {
+      raw = createLiteLLMProvider({ baseUrl: options.litellmBaseUrl ?? process.env.LITELLM_BASE_URL ?? "http://127.0.0.1:4000", route });
+    } else {
+      raw = provider;
+    }
+    options.onRouteDecision?.({ stage, backend: route.backend, model: route.model, account: route.account, maxOutputTokens: route.maxOutputTokens });
+    return brokeredProvider(raw, broker, `evolution-${stage}`, { maxOutputTokens: route.maxOutputTokens });
+  };
+  const proposalProvider = stageProvider("proposal");
+  const critiqueProvider = stageProvider("critique");
+  const synthProvider = stageProvider("synthesis");
 
   const runAgent = options.runAgent ?? (() => {
     const mk = (stage: "proposal" | "critique" | "synthesis", id: string, instructions: string) =>
