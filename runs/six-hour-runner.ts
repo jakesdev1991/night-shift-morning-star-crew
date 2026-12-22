@@ -24,7 +24,9 @@ import { loadRoutes } from "../src/routing/model-routing.ts";
 const sh = promisify(execFile);
 
 const hours = Number(process.env.NIGHT_SHIFT_RUN_HOURS ?? 6);
-const budgetUsdCap = Number(process.env.NIGHT_SHIFT_BUDGET_USD ?? 20);
+// At sourced market rates a full evolution cycle costs roughly $0.10,
+// so $5 is a generous six-hour ceiling, not a target.
+const budgetUsdCap = Number(process.env.NIGHT_SHIFT_BUDGET_USD ?? 5);
 const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 const logPath = `runs/six-hour-${stamp}.jsonl`;
 

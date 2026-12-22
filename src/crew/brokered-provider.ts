@@ -21,22 +21,52 @@ export interface ModelPricing {
 }
 
 /**
- * Provider-specific accounting rates for contest-approved NIM models.
- * These are conservative accounting bounds for reservation sizing, not
- * an invoice claim: NVIDIA NIM free-tier calls are not billed, but the
- * broker still reserves and reconciles as if they were, so an
- * unattended run has a demonstrated hard boundary before dispatch.
+ * Provider accounting rates at sourced market prices (USD per token;
+ * $0.10/M = 0.10e-6). NVIDIA NIM itself is free for the developer
+ * program, so these are the lowest listed hosted rates, used so the
+ * broker's accounting matches what the same calls would cost paid —
+ * honest numbers, not inflated bounds. Sources checked 2026-12-21:
+ * Hugging Face Inference Providers listings for Nemotron models
+ * (Super VL 120B $0.10 in / $0.40 out per M; Lightning 30B
+ * $0.025/$0.10; Nano 30B $0.06/$0.24; Ultra 550B $0.60/$2.40).
+ * Nano Omni uses the Nano 30B rate as a labeled proxy; Qwen4-35B and
+ * Laguna XS have no verified listed rate and use the comparable
+ * 30B-class $0.06/$0.24 as a labeled estimate. Reasoning tokens are
+ * priced at the output rate.
  */
 export const NIM_MODEL_PRICING: Record<string, ModelPricing> = {
-  "nvidia/nemotron-3-ultra-550b-a55b": {
-    inputUsdPerToken: 20e-6,
-    outputUsdPerToken: 60e-6,
-    reasoningUsdPerToken: 60e-6,
-  },
   "nvidia/nemotron-3.5-super-vl-120b-a12b": {
-    inputUsdPerToken: 10e-6,
-    outputUsdPerToken: 30e-6,
-    reasoningUsdPerToken: 30e-6,
+    inputUsdPerToken: 0.10e-6,
+    outputUsdPerToken: 0.40e-6,
+    reasoningUsdPerToken: 0.40e-6,
+  },
+  "nvidia/nemotron-3-ultra-550b-a55b": {
+    inputUsdPerToken: 0.60e-6,
+    outputUsdPerToken: 2.40e-6,
+    reasoningUsdPerToken: 2.40e-6,
+  },
+  "nvidia/nemotron-3.5-lightning-30b-a3b": {
+    inputUsdPerToken: 0.025e-6,
+    outputUsdPerToken: 0.10e-6,
+    reasoningUsdPerToken: 0.10e-6,
+  },
+  // Proxy rate: Nemotron 3 Nano 30B listing (see header).
+  "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning": {
+    inputUsdPerToken: 0.06e-6,
+    outputUsdPerToken: 0.24e-6,
+    reasoningUsdPerToken: 0.24e-6,
+  },
+  // Estimate: comparable 30B-class rate, no verified listing (see header).
+  "qwen/qwen4-35b-a3b": {
+    inputUsdPerToken: 0.06e-6,
+    outputUsdPerToken: 0.24e-6,
+    reasoningUsdPerToken: 0.24e-6,
+  },
+  // Estimate: comparable 30B-class rate, no verified listing (see header).
+  "poolside/laguna-xs-2.1": {
+    inputUsdPerToken: 0.06e-6,
+    outputUsdPerToken: 0.24e-6,
+    reasoningUsdPerToken: 0.24e-6,
   },
 };
 
@@ -53,7 +83,7 @@ export interface BrokeredProviderOptions {
   model?: string;
   /** Explicit pricing override; wins over the model table. */
   pricing?: ModelPricing;
-  /** Conservative USD/token estimate when no pricing is configured. Default $20 / 1M tokens. */
+  /** USD/token ceiling when no pricing is configured. Default $2.40 / 1M tokens (highest table output rate). */
   usdPerToken?: number;
   /** Maximum output tokens enforced on each provider request. Default 1024. */
   maxOutputTokens?: number;
@@ -155,7 +185,7 @@ export function brokeredProvider(
     .some((rate) => !Number.isFinite(rate) || rate < 0)) {
     throw new Error("pricing rates must be finite non-negative numbers");
   }
-  const usdPerToken = options.usdPerToken ?? 20e-6;
+  const usdPerToken = options.usdPerToken ?? 2.4e-6;
   const maxOutputTokens = options.maxOutputTokens ?? 1024;
   if (!Number.isFinite(usdPerToken) || usdPerToken < 0) {
     throw new Error("usdPerToken must be a finite non-negative number");
