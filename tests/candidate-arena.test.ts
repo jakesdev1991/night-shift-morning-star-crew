@@ -7,7 +7,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createCandidateArena, candidateScores, buildCandidatePrBody, type CandidateArenaDeps } from "../src/lab/candidate-arena.ts";
 import { reviewDiff, boundedScopePaths, scanDiffForSecrets } from "../src/verification/diff-review.ts";
-import { parseImplementation, buildImplementPrompt, buildImplementContext } from "../src/lab/candidate-implementer.ts";
+import {
+  parseImplementation, buildImplementPrompt, buildImplementContext, declaredImplementPaths,
+  ImplementScopeError, IMPLEMENT_CONTEXT_MAX_FILES, IMPLEMENT_CONTEXT_MAX_TOTAL_CHARS,
+} from "../src/lab/candidate-implementer.ts";
 import { resolveBinary, binaryCandidates } from "../src/execution/binaries.ts";
 import { verifyCandidatePrSonar } from "../src/verification/candidate-sonar.ts";
 import { createGithubPrOps, assertBranchName, parsePrNumber, type CommandRunner, type CommandResult } from "../src/verification/github-pr.ts";
@@ -647,13 +650,20 @@ test("recount fallback applies a diff whose hunk counts are wrong but whose cont
   }
 });
 
-test("implementation context omits a file that does not fit instead of truncating it", async () => {
+test("implement context includes every declared file complete, including src/evidence/run-log.ts", async () => {
   const repo = await tempRepo();
   try {
-    await writeFile(join(repo.dir, "src", "first.ts"), "export const first = 1;\n".repeat(200));
-    await writeFile(join(repo.dir, "src", "second.ts"), "export const second = 2;\n".repeat(150));
-    git(repo.dir, "add", "src/first.ts", "src/second.ts");
-    git(repo.dir, "commit", "-qm", "add files");
+    // Sizes mirror the live cycle-2 declared files (run-log.ts 12229 chars,
+    // run-report.ts 4041 chars) whose omission made every variant decline.
+    const runLog = "export const runLogLine = 1;\n".repeat(400) + "export const runLogEnd = true;\n";
+    const runReport = "export const reportLine = 1;\n".repeat(150) + "export const reportEnd = true;\n";
+    assert.ok(runLog.length > 10_000 && runLog.length + runReport.length > 6_000, "fixture exceeds the old 6k budget");
+    await mkdir(join(repo.dir, "src", "evidence"), { recursive: true });
+    await mkdir(join(repo.dir, "src", "reporting"), { recursive: true });
+    await writeFile(join(repo.dir, "src", "evidence", "run-log.ts"), runLog);
+    await writeFile(join(repo.dir, "src", "reporting", "run-report.ts"), runReport);
+    git(repo.dir, "add", "src/evidence/run-log.ts", "src/reporting/run-report.ts");
+    git(repo.dir, "commit", "-qm", "add evidence files");
     const base = git(repo.dir, "rev-parse", "HEAD").trim();
     const variant = {
       kind: "standalone" as const, description: "d", parentProposalIds: ["proposal-architect"],
@@ -661,15 +671,84 @@ test("implementation context omits a file that does not fit instead of truncatin
     };
     const proposals = [{
       id: "proposal-architect", role: "architect" as const, summary: "s",
-      changes: [{ path: "src/first.ts", description: "d" }, { path: "src/second.ts", description: "d" }],
-      risks: [], evidenceRefs: ["src/first.ts"],
+      changes: [{ path: "src/evidence/run-log.ts", description: "d" }, { path: "src/reporting/run-report.ts", description: "d" }],
+      risks: [], evidenceRefs: ["src/evidence/run-log.ts"],
     }];
+    assert.deepEqual(declaredImplementPaths(variant, proposals), ["src/evidence/run-log.ts", "src/reporting/run-report.ts"]);
     const context = await buildImplementContext({ repoRoot: repo.dir, baseCommit: base, variant, proposals });
-    assert.match(context, /src\/first\.ts @ .* \(complete file\)/);
-    assert.match(context, /src\/second\.ts \(omitted: does not fit the prompt budget; out of scope for this patch\)/);
-    assert.ok(!context.includes("second = 2;\n".repeat(150)), "second file content is never partially included");
+    assert.match(context, /src\/evidence\/run-log\.ts @ .* \(complete file\)/);
+    assert.match(context, /src\/reporting\/run-report\.ts @ .* \(complete file\)/);
+    assert.ok(context.includes(runLog), "run-log.ts complete contents are present in the context");
+    assert.ok(context.includes(runReport), "run-report.ts complete contents are present in the context");
+    assert.doesNotMatch(context, /omitted|out of scope/);
     const prompt = buildImplementPrompt({ mission: { goal: "g", baseCommit: base }, variant, proposals, sourceContext: context });
+    assert.ok(prompt.includes(runLog), "the implement prompt carries the complete declared run-log.ts");
+    assert.ok(prompt.includes(runReport), "the implement prompt carries the complete declared run-report.ts");
+    assert.match(prompt, /Declared paths \(the only files this patch may change\): src\/evidence\/run-log\.ts, src\/reporting\/run-report\.ts/);
     assert.match(prompt, /Scope rule: implement the variant using ONLY the complete files provided above/);
+    assert.match(prompt, /editing any path outside the declared list is out of scope and will be rejected/);
+  } finally {
+    await repo.cleanup();
+  }
+});
+
+test("implement context fails closed when declared contents exceed the bounded budget", async () => {
+  const repo = await tempRepo();
+  try {
+    const big = "export const big = 1;\n".repeat(600);
+    await writeFile(join(repo.dir, "src", "big.ts"), big);
+    git(repo.dir, "add", "src/big.ts");
+    git(repo.dir, "commit", "-qm", "add big file");
+    const base = git(repo.dir, "rev-parse", "HEAD").trim();
+    const variant = {
+      kind: "standalone" as const, description: "d", parentProposalIds: ["proposal-architect"],
+      retained: [], discarded: [], combined: [], rationale: "r",
+    };
+    const proposals = [{
+      id: "proposal-architect", role: "architect" as const, summary: "s",
+      changes: [{ path: "src/big.ts", description: "d" }, { path: "src/value.ts", description: "d" }],
+      risks: [], evidenceRefs: ["src/big.ts"],
+    }];
+    assert.equal(IMPLEMENT_CONTEXT_MAX_FILES, 4);
+    assert.equal(IMPLEMENT_CONTEXT_MAX_TOTAL_CHARS, 24_000);
+    await assert.rejects(
+      () => buildImplementContext({ repoRoot: repo.dir, baseCommit: base, variant, proposals, maxTotalChars: 5_000 }),
+      (error: Error & { code?: string; declaredPaths?: string[]; budgetChars?: number; requiredChars?: number }) => {
+        assert.ok(error instanceof ImplementScopeError);
+        assert.match(error.message, /declared implement scope exceeds the context budget/);
+        assert.match(error.message, /budget is 5000/);
+        assert.match(error.message, /src\/big\.ts, src\/value\.ts/);
+        assert.equal(error.code, "implement_scope_refused");
+        assert.deepEqual(error.declaredPaths, ["src/big.ts", "src/value.ts"]);
+        assert.equal(error.budgetChars, 5_000);
+        assert.ok((error.requiredChars ?? 0) > 5_000);
+        return true;
+      },
+    );
+    await assert.rejects(
+      () => buildImplementContext({ repoRoot: repo.dir, baseCommit: base, variant, proposals, maxCharsPerFile: 100 }),
+      /per-file bound is 100/,
+    );
+    await assert.rejects(
+      () => buildImplementContext({ repoRoot: repo.dir, baseCommit: base, variant, proposals, maxFiles: 1 }),
+      /2 declared files exceed the 1-file bound/,
+    );
+    await assert.rejects(
+      () => buildImplementContext({
+        repoRoot: repo.dir, baseCommit: base, variant,
+        proposals: [{ ...proposals[0], changes: [{ path: "../escape.ts", description: "d" }] }],
+      }),
+      /not repo-relative: \.\.\/escape\.ts/,
+    );
+    await assert.rejects(
+      () => buildImplementContext({ repoRoot: repo.dir, baseCommit: base, variant, proposals, maxFiles: 0 }),
+      /invalid implement context maxFiles/,
+    );
+    assert.equal(
+      await buildImplementContext({ repoRoot: repo.dir, baseCommit: base, variant, proposals: [{ ...proposals[0], changes: [] }] }),
+      "",
+      "no declared paths yields an empty context",
+    );
   } finally {
     await repo.cleanup();
   }
