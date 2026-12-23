@@ -81,7 +81,7 @@ export async function runEvolutionMission(options: {
   checkpointDir?: string;
   /** Bounded critique job concurrency (default NIGHT_SHIFT_CRITIQUE_CONCURRENCY or 4). */
   critiqueConcurrency?: number;
-  /** Per-critique-job timeout in ms (default NIGHT_SHIFT_CRITIQUE_TIMEOUT_MS or 120000). */
+  /** Per-critique-job timeout in ms (default NIGHT_SHIFT_CRITIQUE_TIMEOUT_MS or 300000). */
   critiqueTimeoutMs?: number;
   /** Optional per-role context provider (interface; the Forge role context lands in PR7). */
   contextFor?: EvolutionRoundsDeps["contextFor"];
@@ -189,7 +189,7 @@ export async function runEvolutionMission(options: {
       return Number.isFinite(value) ? value : fallback;
     };
     const critiqueConcurrency = options.critiqueConcurrency ?? envInt("NIGHT_SHIFT_CRITIQUE_CONCURRENCY", 4);
-    const critiqueTimeoutMs = options.critiqueTimeoutMs ?? envInt("NIGHT_SHIFT_CRITIQUE_TIMEOUT_MS", 120_000);
+    const critiqueTimeoutMs = options.critiqueTimeoutMs ?? envInt("NIGHT_SHIFT_CRITIQUE_TIMEOUT_MS", 300_000);
     await nativeAudit.runLog.append("mission.evolution.start", { roles: 5 });
     // PR7: Forge role-specific context packs (propose / critique / synthesize)
     // unless the caller supplied their own contextFor provider.

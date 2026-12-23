@@ -86,7 +86,12 @@ export interface EvolutionRoundsDeps {
   minCritiquesPerProposal?: number;
   /** Bounded critique job concurrency (default 4). Proposals stay sequential. */
   critiqueConcurrency?: number;
-  /** Per-critique-job timeout in ms (default 120000). */
+  /**
+   * Per-critique-job timeout in ms (default 300000). Must outlast the
+   * provider's own first-byte timeout (240s): a 120s job timer aborted slow
+   * but healthy reasoning critiques live (median success 79s, max 109s), and
+   * each aborted call still charges its full ~20k-token reservation.
+   */
   critiqueTimeoutMs?: number;
   /** Parent abort signal; cancels queued and running critique jobs. */
   signal?: AbortSignal;
@@ -370,7 +375,7 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
   if (!Number.isSafeInteger(critiqueConcurrency) || critiqueConcurrency < 1 || critiqueConcurrency > 16) {
     throw new Error("critiqueConcurrency must be an integer in [1, 16]");
   }
-  const critiqueTimeoutMs = deps.critiqueTimeoutMs ?? 120_000;
+  const critiqueTimeoutMs = deps.critiqueTimeoutMs ?? 300_000;
   if (!Number.isSafeInteger(critiqueTimeoutMs) || critiqueTimeoutMs < 10 || critiqueTimeoutMs > 600_000) {
     throw new Error("critiqueTimeoutMs must be an integer in [10, 600000]");
   }
