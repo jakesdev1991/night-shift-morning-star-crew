@@ -24,7 +24,7 @@ export const IMPLEMENT_BRIEF =
 export const IMPLEMENT_JSON_CONTRACT = [
   'Respond with ONLY a JSON object: {"patch": string, "summary": string}.',
   '"patch" MUST be a unified diff (git diff format) that applies cleanly with `git apply` against the base commit sources above.',
-  "Use exact context lines from the files above, keep the change minimal (at most 120 changed lines), and never wrap the diff in markdown fences.",
+  "Keep the change minimal: at most 60 changed lines, exact context lines from the files above, no markdown fences, no explanation outside the JSON.",
   'If the variant cannot be implemented safely against these sources, reply {"patch": "", "summary": "reason"} instead of inventing code.',
 ].join("\n");
 
@@ -90,9 +90,9 @@ export async function buildImplementContext(options: {
   maxTotalChars?: number;
 }): Promise<string> {
   if (!/^[a-f0-9]{40,64}$/.test(options.baseCommit)) throw new Error("invalid base commit for implementation context");
-  const maxFiles = options.maxFiles ?? 5;
-  const maxCharsPerFile = options.maxCharsPerFile ?? 12_000;
-  const maxTotalChars = options.maxTotalChars ?? 48_000;
+  const maxFiles = options.maxFiles ?? 4;
+  const maxCharsPerFile = options.maxCharsPerFile ?? 8_000;
+  const maxTotalChars = options.maxTotalChars ?? 24_000;
   const paths = [...new Set(
     options.variant.parentProposalIds.flatMap((id) =>
       options.proposals.find((proposal) => proposal.id === id)?.changes.map((change) => change.path) ?? [],
