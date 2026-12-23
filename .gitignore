@@ -19,3 +19,7 @@ runs/*-broker-state.json*
 
 # Morningstar CIE local index (rebuild with forge.index())
 .forge/
+
+# RunLog cross-process append locks (transient)
+runs/*.lock
+runs/*.lock.stale-*
