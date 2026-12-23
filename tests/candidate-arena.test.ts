@@ -290,8 +290,21 @@ test("implementation parse and prompt construction are strict", async () => {
 test("binary resolution uses absolute candidates only", () => {
   const candidates = binaryCandidates("npm", { HOME: "/nonexistent-home" }, "/usr/bin/node");
   assert.ok(candidates.every((candidate) => candidate.startsWith("/")));
+  assert.equal(candidates.at(-1), "/usr/local/bin/npm");
   assert.ok(resolveBinary("git").startsWith("/"));
-  assert.throws(() => resolveBinary("gh", { HOME: "/nonexistent-home", NIGHT_SHIFT_GH_BIN: "/nonexistent/gh" }), /gh binary not found/);
+  // Failure path is environment-independent: inject the existence probe.
+  assert.throws(
+    () => resolveBinary("gh", { HOME: "/nonexistent-home", NIGHT_SHIFT_GH_BIN: "/nonexistent/gh" }, "/usr/bin/node", () => false),
+    /gh binary not found/,
+  );
+  assert.equal(
+    resolveBinary("gh", { HOME: "/nonexistent-home", NIGHT_SHIFT_GH_BIN: "/opt/custom/gh" }, "/usr/bin/node", (path) => path === "/opt/custom/gh"),
+    "/opt/custom/gh",
+  );
+  assert.equal(
+    resolveBinary("npm", {}, "/opt/node/bin/node", (path) => path === "/opt/node/bin/npm"),
+    "/opt/node/bin/npm",
+  );
 });
 
 test("candidate PR sonar verification polls until the exact revision appears and reports the real gate", async () => {

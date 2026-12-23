@@ -30,10 +30,15 @@ export function binaryCandidates(name: BinaryName, env: NodeJS.ProcessEnv = proc
 }
 
 /** Resolve a binary to an existing absolute path, or throw with the tried candidates. */
-export function resolveBinary(name: BinaryName, env: NodeJS.ProcessEnv = process.env, execPath: string = process.execPath): string {
+export function resolveBinary(
+  name: BinaryName,
+  env: NodeJS.ProcessEnv = process.env,
+  execPath: string = process.execPath,
+  exists: (path: string) => boolean = existsSync,
+): string {
   const candidates = binaryCandidates(name, env, execPath);
   for (const candidate of candidates) {
-    if (candidate.startsWith("/") && existsSync(candidate)) return candidate;
+    if (candidate.startsWith("/") && exists(candidate)) return candidate;
   }
   throw new Error(`${name} binary not found; set ${ENV_OVERRIDES[name]} to an absolute path (tried: ${candidates.join(", ")})`);
 }
