@@ -24,10 +24,12 @@ export async function morningReportFromRunLog(logPath: string, options: RunRepor
   // closed: the integrity check below marks it INVALID and no event-derived
   // success is ever shown.
   let events: RunEvent[] = [];
+  let readError: string | undefined;
   try {
     events = await readRunLog(logPath);
-  } catch {
+  } catch (err) {
     events = [];
+    readError = err instanceof Error ? err.message : String(err);
   }
   const completed: string[] = [];
   const failed: string[] = [];
@@ -53,6 +55,7 @@ export async function morningReportFromRunLog(logPath: string, options: RunRepor
     else if (isSuccess(e.type)) completed.push(label);
   }
   if (retries) notes.push(`${retries} proposal retry${retries === 1 ? "" : "ies"} recorded`);
+  if (readError) failed.push(`run log read failure: ${readError}`);
   const verification = await verifyRunLog(logPath);
   notes.push(`run log integrity: ${verification.valid ? "VALID" : `INVALID (${verification.errors.join("; ")})`}, ${verification.events} events`);
   if (!verification.valid) {
