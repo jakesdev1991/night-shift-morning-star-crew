@@ -90,9 +90,9 @@ export async function buildImplementContext(options: {
   maxTotalChars?: number;
 }): Promise<string> {
   if (!/^[a-f0-9]{40,64}$/.test(options.baseCommit)) throw new Error("invalid base commit for implementation context");
-  const maxFiles = options.maxFiles ?? 4;
-  const maxCharsPerFile = options.maxCharsPerFile ?? 8_000;
-  const maxTotalChars = options.maxTotalChars ?? 24_000;
+  const maxFiles = options.maxFiles ?? 2;
+  const maxCharsPerFile = options.maxCharsPerFile ?? 6_000;
+  const maxTotalChars = options.maxTotalChars ?? 12_000;
   const paths = [...new Set(
     options.variant.parentProposalIds.flatMap((id) =>
       options.proposals.find((proposal) => proposal.id === id)?.changes.map((change) => change.path) ?? [],
