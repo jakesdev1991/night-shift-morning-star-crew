@@ -234,6 +234,64 @@ proposal refusal preserved); mission wiring (26 packs logged across 5 propose
 + 20 critique + 1 synthesize, contextMode forge-role-packs, caller contextFor
 disables packs).
 
+## PR6 — reviewer calibration and labelled benchmark
+
+Implemented:
+
+- `benchmarks/critique/cases.json` + `benchmarks/critique/repo/` (src/budget.ts,
+  src/scheduler.ts, src/cache.ts): labelled dataset v1 with 2 cases. Each case
+  has a target proposal (seeded flaw), an innocuous control proposal, an
+  expected verdict, and ground-truth findings (file + keywords).
+- `src/lab/critique-benchmark.ts`: runs each reviewer arm through the actual
+  integrated critique lane per case — PR7 Forge role context packs, PR4
+  bounded parallel scheduling at the arm's concurrency/timeout, PR5 evidence
+  verification + classification + dedupe + disagreement + synthesis summary —
+  with deterministic proposal/synthesis/gate stubs so the measured variable
+  is the reviewer arm. Findings are grouped with PR5's `groupFindings`, then
+  greedily matched to labelled truths: matched truth = TP, unmatched group =
+  FP, unmatched truth = FN. Metrics: precision, recall, falsePositiveRate
+  (FP/(TP+FP)), verdictAccuracy, quorumCompletion (received/expected
+  critiques), schemaValidity (successful/(successful+failed events)),
+  classification counts, rolePacks built. Scripted arms are harness
+  self-tests (`evidenceKind: "scripted"`), not model evidence.
+- `src/lab/reviewer-calibration.ts`: `CalibrationStore` (atomic JSON records
+  `<runId>.json` + `latest.json`, list/get, runId path-traversal validation,
+  schemaVersion check) and `evaluatePromotion`/`buildCalibrationRecord`:
+  scripted evidence always DENIED; live evidence is PROMOTED only when
+  cases ≥ 2, precision ≥ 0.6, recall ≥ 0.6, FPR ≤ 0.25, quorum ≥ 0.95,
+  schema validity ≥ 0.95, and precision/recall are not more than 0.05 below
+  the baseline arm; otherwise HOLD with explicit reasons. Decisions are
+  advisory — DEFAULT_ROUTES is never mutated by the store or benchmark.
+- `runs/reviewer-calibration-benchmark.ts`: CLI loading the dataset, indexing
+  the fixture repo in-memory with Forge, building local loopback reviewer
+  arms from `NIGHT_SHIFT_CALIBRATION_ARMS` (only `kind: "local"`; paid direct
+  arms require a separate explicit opt-in), running the benchmark, saving a
+  calibration record per arm, and printing metrics + promotion decisions.
+
+Tests: `tests/critique-benchmark.test.ts` (4) — dataset validation; oracle /
+noisy / silent / flaky scripted arms through the integrated pipeline (exact
+TP/FP/FN, classification counts, role packs supplied, concurrency metadata,
+partial critique failures -> quorum 0.875 / schema validity 0.875); keyword
+normalization + file requirement + cross-critic dedupe; calibration store
+round-trip/validation and promotion gate matrix (scripted deny, live
+promote, low precision/FPR hold, baseline drop hold, low quorum/schema hold,
+case-count hold, lenient thresholds promote, baseline-must-differ).
+
+Live calibration run (2026-12-22, local Heretic Q5_K_M on llama-server 8181,
+concurrency 2, maxOutputTokens 1536, `runs/calibration/heretic-q5km-c1-*.json`):
+
+- Result: quorum 0, schemaValidity 0, precision 0, recall 0, TP/FP/FN 0/0/3.
+  Both cases failed quorum at the critique stage: only 1-2 of 4 critics per
+  proposal produced schema-valid critiques; the rest failed schema repair or
+  made claims with unverifiable citations (hallucinated
+  tests/budget-reservation.test.ts, src/evidence/run-log.ts, and an
+  out-of-range src/cache.ts:2-4 slice).
+- Promotion decision: HOLD (precision/recall/quorum/schema below thresholds).
+  Default critique route remains the primary model. With only one live arm
+  and a 2-case dataset the benchmark is an initial calibration point, not
+  sufficient evidence for promotion; larger labelled sets and a stronger
+  local reviewer (or constrained decoding) are needed before re-running.
+
 ## Live concurrency benchmark (PR4, 2026-12-22, measured)
 
 Runner: `runs/critique-concurrency-bench.ts` against the local Heretic server
