@@ -313,36 +313,56 @@ test("binary resolution uses absolute candidates only", () => {
   );
 });
 
-test("candidate PR sonar verification polls until the exact revision appears and reports the real gate", async () => {
+test("candidate PR sonar verification polls the PR list until the exact revision appears and reports the real gate", async () => {
   const att = { baseCommit: "a".repeat(40), candidateCommit: "b".repeat(40), diffSha256: "c".repeat(64), changedPaths: ["x"] };
   let polls = 0;
   const fetchImpl = (async (url: string) => {
-    if (url.includes("project_analyses")) {
+    if (url.includes("project_pull_requests/list")) {
       polls += 1;
-      const analyses = polls < 3 ? [] : [{ key: "A9", revision: att.candidateCommit }];
-      return { ok: true, status: 200, json: async () => ({ analyses }) };
+      const pullRequests = polls < 3 ? [{ key: "12", commit: { sha: "d".repeat(40) } }] : [];
+      if (polls >= 3) pullRequests.push({ key: "12", commit: { sha: att.candidateCommit }, status: { qualityGateStatus: "OK" }, analysisDate: "2026-12-23T11:21:47+0000" } as never);
+      return { ok: true, status: 200, json: async () => ({ pullRequests }) };
     }
     return { ok: true, status: 200, json: async () => ({ projectStatus: { status: "OK" } }) };
   }) as unknown as typeof fetch;
   const green = await verifyCandidatePrSonar({ projectKey: "k", pullRequest: 12, attestation: att, fetchImpl, pollMs: 1, timeoutMs: 500 });
   assert.equal(green.ok, true);
-  assert.match(green.evidence, /pr=12 sonar:analysis=A9 gate=OK/);
+  assert.match(green.evidence, /pr=12 sonar:pullRequest commit=b{40} gate=OK/);
   assert.equal(polls, 3);
 
   const redFetch = (async (url: string) => {
-    if (url.includes("project_analyses")) return { ok: true, status: 200, json: async () => ({ analyses: [{ key: "A10", revision: att.candidateCommit }] }) };
+    if (url.includes("project_pull_requests/list")) return { ok: true, status: 200, json: async () => ({ pullRequests: [{ key: "12", commit: { sha: att.candidateCommit }, status: { qualityGateStatus: "ERROR" } }] }) };
     return { ok: true, status: 200, json: async () => ({ projectStatus: { status: "ERROR" } }) };
   }) as unknown as typeof fetch;
   const red = await verifyCandidatePrSonar({ projectKey: "k", token: "t", pullRequest: 12, attestation: att, fetchImpl: redFetch, pollMs: 1, timeoutMs: 100 });
   assert.equal(red.ok, false);
   assert.match(red.evidence, /gate=ERROR/);
 
+  // Fallback to the PR list status when project_status omits the status.
+  const fallback = await verifyCandidatePrSonar({
+    projectKey: "k", pullRequest: 12, attestation: att, pollMs: 1, timeoutMs: 100,
+    fetchImpl: (async (url: string) => {
+      if (url.includes("project_pull_requests/list")) return { ok: true, status: 200, json: async () => ({ pullRequests: [{ key: "12", commit: { sha: att.candidateCommit }, status: { qualityGateStatus: "OK" } }] }) };
+      return { ok: true, status: 200, json: async () => ({}) };
+    }) as unknown as typeof fetch,
+  });
+  assert.equal(fallback.ok, true);
+  assert.match(fallback.evidence, /gate=OK/);
+
   const timeout = await verifyCandidatePrSonar({
     projectKey: "k", pullRequest: 12, attestation: att, pollMs: 1, timeoutMs: 20,
-    fetchImpl: (async () => ({ ok: true, status: 200, json: async () => ({ analyses: [{ key: "A0", revision: "d".repeat(40) }] }) })) as unknown as typeof fetch,
+    fetchImpl: (async () => ({ ok: true, status: 200, json: async () => ({ pullRequests: [{ key: "12", commit: { sha: "d".repeat(40) } }] }) })) as unknown as typeof fetch,
   });
   assert.equal(timeout.ok, false);
   assert.match(timeout.reason, /no SonarCloud analysis reported for PR #12/);
+  assert.match(timeout.reason, /not candidate/);
+
+  const missing = await verifyCandidatePrSonar({
+    projectKey: "k", pullRequest: 12, attestation: att, pollMs: 1, timeoutMs: 20,
+    fetchImpl: (async () => ({ ok: true, status: 200, json: async () => ({ pullRequests: [] }) })) as unknown as typeof fetch,
+  });
+  assert.equal(missing.ok, false);
+  assert.match(missing.reason, /no pull request record for PR #12/);
 
   const errorFetch = (async () => { throw new Error("network down"); }) as unknown as typeof fetch;
   const errored = await verifyCandidatePrSonar({ projectKey: "k", pullRequest: 12, attestation: att, pollMs: 1, timeoutMs: 10, fetchImpl: errorFetch });

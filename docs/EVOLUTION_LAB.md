@@ -83,11 +83,14 @@ required. Do not use model-generated gate assertions as proof.
    (`src/verification/diff-review.ts`): diff non-empty, bounded
    repo-relative scope (no sensitive paths, ≤20 files), no secret-like
    added lines. Secret values are never emitted.
-4. The `sonar` gate pushes the candidate commit to a draft PR and polls
-   SonarCloud's pull-request analysis list for an analysis whose `revision`
-   is exactly that commit, then reads the quality gate for that analysis id
-   (`verifyCandidatePrSonar`). No analysis within the timeout is a real
-   failure verdict with the elapsed reason, never `unknown`.
+4. The `sonar` gate pushes the candidate commit to a draft PR, then polls
+   SonarCloud: `project_pull_requests/list` must show the PR with
+   `commit.sha` equal to the candidate commit, and
+   `qualitygates/project_status?projectKey=..&pullRequest=<n>` must report
+   `OK` (`verifyCandidatePrSonar`). (`project_analyses/search` does not return
+   PR analyses — it silently ignores `pullRequest`/`revision` and lists main
+   analyses only, proven live on PR #67.) No matching PR analysis within the
+   timeout is a real failure verdict with the reason, never `unknown`.
 5. Every gate evidence string starts with `commit:<sha> diff:<sha256>
    base:<sha>`, so `attemptWinnerMerge` can refuse a merge unless all three
    required gates are `pass` and bind the exact candidate commit and diff
