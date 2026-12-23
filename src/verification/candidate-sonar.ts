@@ -124,28 +124,38 @@ export async function verifyCandidatePrSonar(options: PrSonarOptions): Promise<S
     evidence: `${attestationEvidence(att)} pr=${options.pullRequest} sonar:unverified(${reason})`,
   });
 
-  let lastDetail = "no analysis observed yet";
+  let lastDetail = "no pull request analysis observed yet";
   for (;;) {
     try {
-      const url = `${base}/api/project_analyses/search?project=${encodeURIComponent(options.projectKey)}&pullRequest=${encodeURIComponent(String(options.pullRequest))}&ps=100`;
-      const body = (await json(await fetchImpl(url, { headers }))) as { analyses?: Array<{ key?: string; revision?: string }> };
-      const analyses = body.analyses ?? [];
-      const match = analyses.find((entry) => entry.key && entry.revision === att.candidateCommit);
-      if (match?.key) {
-        const gateUrl = `${base}/api/qualitygates/project_status?analysisId=${encodeURIComponent(match.key)}`;
+      // Pull-request analyses are listed by project_pull_requests/list and
+      // gated by project_status?pullRequest=<n>. The project_analyses/search
+      // endpoint does NOT return PR analyses: it silently ignores the
+      // pullRequest/revision filters and lists main-branch analyses only
+      // (proven live 2026-12-23: PR #67 analyzed and green, search returned 36
+      // main analyses and no candidate revision).
+      const listUrl = `${base}/api/project_pull_requests/list?project=${encodeURIComponent(options.projectKey)}`;
+      const listBody = (await json(await fetchImpl(listUrl, { headers }))) as {
+        pullRequests?: Array<{ key?: string; commit?: { sha?: string }; status?: { qualityGateStatus?: string }; analysisDate?: string }>;
+      };
+      const pull = (listBody.pullRequests ?? []).find((entry) => entry.key === String(options.pullRequest));
+      if (pull && pull.commit?.sha === att.candidateCommit) {
+        const gateUrl = `${base}/api/qualitygates/project_status?projectKey=${encodeURIComponent(options.projectKey)}&pullRequest=${encodeURIComponent(String(options.pullRequest))}`;
         const gateBody = (await json(await fetchImpl(gateUrl, { headers }))) as { projectStatus?: { status?: string } };
-        const gateStatus = gateBody.projectStatus?.status;
+        const gateStatus = gateBody.projectStatus?.status ?? pull.status?.qualityGateStatus;
         const ok = gateStatus === "OK";
         return {
           ok,
-          analysisId: match.key,
           revision: att.candidateCommit,
           gateStatus,
           reason: ok ? "candidate PR analysis gate OK" : `candidate PR analysis gate is ${gateStatus ?? "unknown"}`,
-          evidence: `${attestationEvidence(att)} pr=${options.pullRequest} sonar:analysis=${match.key} gate=${gateStatus ?? "unknown"}`,
+          evidence: `${attestationEvidence(att)} pr=${options.pullRequest} sonar:pullRequest commit=${pull.commit.sha} gate=${gateStatus ?? "unknown"} analysis=${pull.analysisDate ?? "pending"}`,
         };
       }
-      lastDetail = `no analysis for revision ${att.candidateCommit.slice(0, 12)} among ${analyses.length} PR #${options.pullRequest} analyses`;
+      if (pull) {
+        lastDetail = `PR #${options.pullRequest} analysis is for commit ${(pull.commit?.sha ?? "none").slice(0, 12)}, not candidate ${att.candidateCommit.slice(0, 12)}`;
+      } else {
+        lastDetail = `no pull request record for PR #${options.pullRequest} yet`;
+      }
     } catch (error) {
       lastDetail = `sonar api error: ${(error as Error).message}`;
     }
