@@ -51,7 +51,14 @@ export async function runArenaCycle(options: {
   const prOps = createGithubPrOps({ repoRoot });
   const evolution = createBrokeredEvolution({
     broker: options.broker,
-    provider: createGatewayProvider(),
+    provider: createGatewayProvider({
+      ...process.env,
+      // The implementation prompt holds base-commit sources and needs the
+      // reasoning model longer than the 240s default before its first streamed
+      // byte; a live implementation call stalled at 240s (2026-12-23). Other
+      // stages keep their own job timeouts, so this only raises the ceiling.
+      OMEGA_MODEL_FIRST_BYTE_TIMEOUT_MS: process.env.OMEGA_MODEL_FIRST_BYTE_TIMEOUT_MS ?? "600000",
+    }),
     cwd: repoRoot,
     routes: loadRoutes(),
     onDispatch: async (dispatch: RouteDispatch) => {
@@ -75,7 +82,7 @@ export async function runArenaCycle(options: {
       synthesize: evolution.synthesize,
       implement: evolution.implement,
       implementContextFor: (variant, proposals) =>
-        buildImplementContext({ repoRoot, baseCommit: options.baseCommit, variant, proposals, maxFiles: options.maxImplementFiles ?? 5 }),
+        buildImplementContext({ repoRoot, baseCommit: options.baseCommit, variant, proposals, maxFiles: options.maxImplementFiles ?? 2 }),
     },
     settle: () => options.broker.drain(30_000),
   });

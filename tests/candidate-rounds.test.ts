@@ -113,6 +113,9 @@ test("implementation stage turns variants into verified patches and blocks faile
     assert.equal(run.events.filter((event) => event.type === "evolution.implemented").length, 2);
     assert.equal(run.events.filter((event) => event.type === "evolution.implement_failed").length, 2);
     assert.equal(run.events.filter((event) => event.type === "evolution.implement_attempt").length, 6);
+    const attempts = run.events.filter((event) => event.type === "evolution.implement_attempt");
+    assert.ok(attempts.every((event) => typeof event.data.promptChars === "number" && (event.data.promptChars as number) > 0));
+    assert.ok(attempts.every((event) => typeof event.data.contextChars === "number"));
     assert.ok(prompts.every((prompt) => prompt.includes("IMPLEMENTATION TASK")));
     assert.ok(prompts.some((prompt) => prompt.includes("previous attempt failed")));
   } finally {

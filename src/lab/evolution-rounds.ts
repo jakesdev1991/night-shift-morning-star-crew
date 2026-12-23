@@ -749,9 +749,11 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
       let changedPaths: string[] = [];
       let summary = "";
       let failure: string | undefined;
+      let promptChars = 0;
       for (let attempt = 1; attempt <= 2 && !patch; attempt += 1) {
         try {
           const prompt = buildImplementPrompt({ mission, variant, proposals: active, sourceContext: implContext, repair: attempt > 1 ? failure : undefined });
+          promptChars = prompt.length;
           const draft = await deps.implement(prompt, variant);
           const preview = await previewPatch({ repo: repoRoot, baseCommit: mission.baseCommit, patch: draft.patch });
           if (preview.ok) {
@@ -768,7 +770,7 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
           failure = message;
         }
         await emit("evolution.implement_attempt", {
-          id, kind: variant.kind, attempt, ok: Boolean(patch),
+          id, kind: variant.kind, attempt, ok: Boolean(patch), promptChars, contextChars: implContext.length,
           ...(patch ? {} : { error: (failure ?? "no patch").slice(0, 300) }),
         });
       }
