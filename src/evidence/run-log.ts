@@ -65,7 +65,7 @@ export class RunLog {
   /** Append an event. Appends are serialized within this process. */
   append(type: string, data: Record<string, unknown> = {}): Promise<RunEvent> {
     const op = this.queue.then(() => this.appendNow(type, data));
-    this.queue = op.catch(() => undefined);
+    this.queue = op;
     return op;
   }
 
