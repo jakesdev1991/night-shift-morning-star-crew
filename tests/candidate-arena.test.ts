@@ -253,8 +253,12 @@ test("diff review detects secrets, scans only added lines and bounds scope", () 
 });
 
 test("implementation parse and prompt construction are strict", async () => {
-  assert.throws(() => parseImplementation({ patch: "" }), /non-empty unified diff/);
+  assert.throws(() => parseImplementation({ patch: "" }), /declined without a summary reason/);
+  assert.throws(() => parseImplementation({ patch: 42 }), /must be a string/);
   assert.throws(() => parseImplementation({ patch: "not a diff" }), /not a unified diff/);
+  const refused = parseImplementation({ patch: "  ", summary: " sources incomplete " });
+  assert.equal(refused.patch, "");
+  assert.equal(refused.summary, "sources incomplete");
   const draft = parseImplementation({ patch: "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n", summary: " s " });
   assert.equal(draft.summary, "s");
   assert.throws(() => parseImplementation({ patch: "--- a\n+++ b\n@@\n" + "x".repeat(200_001) }), /exceeds 200000/);
@@ -267,11 +271,13 @@ test("implementation parse and prompt construction are strict", async () => {
     combined: [],
     rationale: "r",
   };
-  const proposals = [{ id: "proposal-architect", role: "architect" as const, summary: "s", changes: [{ path: "src/value.ts", description: "d" }], risks: [], evidenceRefs: ["src/value.ts"] }];
+  const proposals = [{ id: "proposal-architect", role: "architect" as const, summary: "s".repeat(500), changes: [{ path: "src/value.ts", description: "d".repeat(500) }], risks: ["r"], evidenceRefs: ["src/value.ts"] }];
   const prompt = buildImplementPrompt({ mission: { goal: "g", baseCommit: "a".repeat(40) }, variant, proposals, sourceContext: "--- src/value.ts ---\ncode", repair: "bad diff" });
   assert.match(prompt, /IMPLEMENTATION TASK/);
   assert.match(prompt, /previous attempt failed/);
   assert.match(prompt, /unified diff/);
+  assert.ok(prompt.length < 4000, `parent brief must stay lean (${prompt.length} chars)`);
+  assert.ok(!prompt.includes("r".repeat(2) + "r"), "risks are not part of the parent brief");
   const repo = await tempRepo();
   try {
     const context = await buildImplementContext({ repoRoot: repo.dir, baseCommit: repo.base, variant, proposals });

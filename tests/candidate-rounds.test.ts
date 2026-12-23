@@ -123,6 +123,24 @@ test("implementation stage turns variants into verified patches and blocks faile
   }
 });
 
+test("an explicit implementation refusal is recorded once per variant with the model's reason", async () => {
+  const repo = await gitFixture();
+  try {
+    const run = roundsDeps(repo.dir, repo.base, {
+      implement: async () => ({ patch: "", summary: "sources incomplete: second file missing" }),
+    });
+    const result = await runOmegaEvolution(run.deps);
+    assert.equal(run.counts.implement, 4, "one call per variant; a stated refusal is not retried");
+    assert.equal(result.tournament.status, "blocked");
+    for (const candidate of run.candidates) {
+      assert.match(candidate.implementationError ?? "", /model declined to implement: sources incomplete/);
+    }
+    assert.equal(run.events.filter((event) => event.type === "evolution.implement_failed").length, 4);
+  } finally {
+    await repo.cleanup();
+  }
+});
+
 test("resumed runs reuse checkpointed implementations instead of re-calling the model", async () => {
   const repo = await gitFixture();
   const checkpointDir = await mkdtemp(join(tmpdir(), "arena-impl-ckpt-"));
