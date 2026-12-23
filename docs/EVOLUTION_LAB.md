@@ -65,9 +65,12 @@ required. Do not use model-generated gate assertions as proof.
 
 1. The implementation stage (`src/lab/candidate-implementer.ts`) converts each
    synthesis variant into a unified diff using the base-commit sources. The
-   diff is dry-run applied with `previewPatch`; a variant whose patch does not
-   apply becomes a candidate with `changedPaths: []` and an
-   `implementationError` (one repair attempt is allowed).
+   call is one direct provider turn (low reasoning effort, no Omega agent
+   loop — a continuation turn after a truncated answer billed a second
+   dispatch that then stalled for 8 minutes live). The diff is dry-run applied
+   with `previewPatch`; a variant whose patch does not apply becomes a
+   candidate with `changedPaths: []` and an `implementationError` (one repair
+   attempt is allowed).
 2. `createCandidateArena` creates an isolated git worktree at the base commit
    on a `arena/<base>/<candidate>` branch, applies the patch, derives the
    changed paths from `git apply --numstat`, commits, and runs the real

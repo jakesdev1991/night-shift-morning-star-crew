@@ -1,4 +1,4 @@
-import { agent, createOmega, type ModelProvider } from "@future-agi/omega-core";
+import { agent, createOmega, type ModelProvider, type ModelRequest } from "@future-agi/omega-core";
 import type { SafetyBroker } from "../safety/broker.ts";
 import { brokeredProvider, NIM_MODEL_PRICING, type ModelPricing } from "../crew/brokered-provider.ts";
 import { DEFAULT_ROUTES, assertDirectRoutesMatch, type RouteBackend, type RouteSet, type RouteStage } from "../routing/model-routing.ts";
@@ -56,6 +56,19 @@ const EXTRACTORS = {
     throw new Error("no complete JSON object in model output");
   },
 };
+
+/** Model answers are a string or text parts; anything else is empty text. */
+function responseText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  const parts: string[] = [];
+  for (const part of content) {
+    if (part && typeof part === "object" && (part as { type?: unknown }).type === "text") {
+      parts.push(String((part as { text?: unknown }).text ?? ""));
+    }
+  }
+  return parts.join("");
+}
 
 const asString = (v: unknown, field: string): string => {
   if (typeof v !== "string" || !v.trim()) throw new Error(`invalid ${field}: expected non-empty string`);
@@ -243,8 +256,10 @@ export const DEFAULT_DISPATCH_CAPS: Required<{ perRole: Record<DispatchStage, nu
   // synthesis: initial + repair, each may consume an Omega continuation
   // turn (proven live 2026-12-22: the repair run attempted a 3rd dispatch
   // and the 2-cap killed synthesis after critique completed 20/20).
-  // implement: 4 variants x (initial + repair) = 8 total; one repair per variant.
-  perRole: { proposal: 4, critique: 8, synthesis: 4, implement: 2 },
+  // implement: 4 variants x (initial + repair) = 8 total. The implementation
+  // call is a single direct provider turn (no Omega continuation loop), so
+  // one dispatch is one model call.
+  perRole: { proposal: 4, critique: 8, synthesis: 4, implement: 8 },
   // proposal: 5 roles x per-role cap. critique: 5 active x 4 critics
   // = 20 initial calls plus headroom for up to 8 repairs, so one
   // repaired critique cannot starve a later critic of its first call.
@@ -469,13 +484,24 @@ export function createBrokeredEvolution(options: {
     return instrument("implement", "synthesis", brokeredProvider(raw, broker, "evolution-implement", { maxOutputTokens: route.maxOutputTokens, pricing }));
   })();
 
+  const implementSpec: ModelRequest["agent"] = {
+    id: "implement-engineer",
+    name: "implement-engineer",
+    instructions: `${IMPLEMENT_BRIEF} Respond with ONLY a JSON object, no prose.`,
+    model: implementProvider.id,
+    tools: [],
+    handoffs: [],
+    reasoningEffort: "low",
+    description: "implementation engineer",
+  };
+
   const runAgent = options.runAgent ?? (() => {
-    const mk = (stage: "proposal" | "critique" | "synthesis" | "implement", id: string, instructions: string) =>
+    const mk = (stage: "proposal" | "critique" | "synthesis", id: string, instructions: string) =>
       agent({
         id: `${stage}-${id}`,
         name: `${stage}-${id}`,
         instructions,
-        model: { proposal: proposalProvider, critique: critiqueProvider, synthesis: synthProvider, implement: implementProvider }[stage].id,
+        model: { proposal: proposalProvider, critique: critiqueProvider, synthesis: synthProvider }[stage].id,
         tools: [],
         handoffs: [],
         // Bound reasoning burn; the JSON answer is short and the context
@@ -490,9 +516,10 @@ export function createBrokeredEvolution(options: {
       mk("critique", ids[role], `${PEER_REVIEW_BRIEF} Respond with ONLY a JSON object, no prose.`),
     );
     const synthAgents = [mk("synthesis", "synth", `${SYNTHESIS_BRIEF} Respond with ONLY a JSON object, no prose.`)];
-    const implementAgents = ["standalone", "synthesized", "minimal-risk", "high-impact"].map((kind) =>
-      mk("implement", kind, `${IMPLEMENT_BRIEF} Respond with ONLY a JSON object, no prose.`),
-    );
+    // The implementation stage does NOT run through an Omega agent loop: a
+    // single provider turn (below) answers the JSON diff. Omega's continuation
+    // turn after a truncated answer billed a second dispatch that then stalled
+    // for 8 minutes live (2026-12-23).
     // Bounded turns and no transport retries: these agents answer one JSON
     // object and have no tools. Omega's defaults (8 turns, retrying model
     // calls) let a single role loop dispatches unbounded; the dispatch
@@ -510,7 +537,6 @@ export function createBrokeredEvolution(options: {
       proposal: createOmega({ agents: proposalAgents, providers: [proposalProvider], defaultAgent: `proposal-${ids.architect}`, ...bounded }),
       critique: createOmega({ agents: critiqueAgents, providers: [critiqueProvider], defaultAgent: `critique-${ids.architect}`, ...bounded }),
       synthesis: createOmega({ agents: synthAgents, providers: [synthProvider], defaultAgent: "synthesis-synth", ...bounded }),
-      implement: createOmega({ agents: implementAgents, providers: [implementProvider], defaultAgent: "implement-standalone", ...bounded }),
     };
     return async (role: string, input: string, signal?: AbortSignal): Promise<string> => {
       const [stage, rest] = role.split(":", 2);
@@ -593,16 +619,29 @@ export function createBrokeredEvolution(options: {
       }
     },
     implement: async (prompt, variant) => {
-      // One model call; the caller (evolution rounds) owns the single repair
-      // attempt so a JSON parse failure and an unapplicable diff share one
-      // bounded loop and one dispatch cap.
-      const key = `implement:${variant.kind}`;
-      let text: string;
+      // One direct provider turn per call: the caller (evolution rounds) owns
+      // the single repair attempt, so a JSON parse failure and an unapplicable
+      // diff share one bounded loop and one dispatch cap. No Omega agent loop
+      // (its continuation turn billed a second dispatch that stalled live).
+      let response: { content?: unknown };
       try {
-        text = await runAgent(key, prompt);
+        response = await implementProvider.generate({
+          agent: implementSpec,
+          messages: [
+            { role: "system", content: implementSpec.instructions },
+            { role: "user", content: prompt },
+          ],
+          tools: [],
+          modalities: ["text"],
+          maxOutputTokens: routes.synthesis.maxOutputTokens,
+          reasoningEffort: "low",
+          metadata: { variantKind: variant.kind },
+        });
       } catch (error) {
         throw fatal(error);
       }
+      const content = response.content;
+      const text = responseText(content);
       try {
         return parseImplementation(EXTRACTORS.object(text));
       } catch (error) {

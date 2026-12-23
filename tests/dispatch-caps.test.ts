@@ -165,6 +165,61 @@ test("shipped runners wire goal context, intelligence, the real arena cycle, and
   assert.match(cycle, /attemptWinnerMerge/, "arena cycle must decide the winner merge");
 });
 
+test("implementation stage makes one direct provider turn, honors the low reasoning effort, and parses the diff", async () => {
+  const patch = "--- a/src/b.ts\n+++ b/src/b.ts\n@@ -1 +1 @@\n-export const b = 1;\n+export const b = 2;\n";
+  const requests: Array<Record<string, unknown>> = [];
+  let reply: unknown = JSON.stringify({ patch, summary: "bump" });
+  let failure: Error | null = null;
+  const evo = createBrokeredEvolution({
+    broker: { run: async (_e: unknown, fn: () => Promise<{ result: unknown }>) => (await fn()).result } as never,
+    provider: {
+      id: "echo",
+      supports: ["text"],
+      honorsMaxOutputTokens: true,
+      generate: async (req: Record<string, unknown>) => {
+        requests.push(req);
+        if (failure) throw failure;
+        return { content: reply, usage: { totalTokens: 10 } };
+      },
+    } as never,
+    cwd: ".",
+    directModel: "echo",
+    routes: echoRoutes,
+  });
+  const variant = { kind: "standalone" as const, description: "d", parentProposalIds: ["p"], retained: [], discarded: [], combined: [], rationale: "r" };
+  const draft = await evo.implement("PROMPT TEXT", variant);
+  assert.equal(draft.summary, "bump");
+  assert.equal(requests.length, 1, "exactly one provider dispatch per implement call");
+  const request = requests[0] as {
+    tools?: unknown[];
+    modalities?: string[];
+    reasoningEffort?: string;
+    maxOutputTokens?: number;
+    messages?: Array<{ role: string; content: string }>;
+    metadata?: Record<string, unknown>;
+  };
+  assert.deepEqual(request.tools, []);
+  assert.deepEqual(request.modalities, ["text"]);
+  assert.equal(request.reasoningEffort, "low");
+  assert.equal(request.maxOutputTokens, 2048);
+  assert.equal(request.messages?.[0]?.role, "system");
+  assert.match(String(request.messages?.[1]?.content), /PROMPT TEXT/);
+  assert.equal(request.metadata?.variantKind, "standalone");
+
+  reply = [{ type: "text", text: JSON.stringify({ patch, summary: "parts" }) }, { type: "image", url: "x" }];
+  const fromParts = await evo.implement("PROMPT TEXT", variant);
+  assert.equal(fromParts.summary, "parts");
+
+  reply = "not json at all";
+  await assert.rejects(() => evo.implement("PROMPT TEXT", variant), /implementation invalid/);
+
+  failure = new Error("Model stream stalled");
+  await assert.rejects(
+    () => evo.implement("PROMPT TEXT", variant),
+    (error: Error & { fatal?: boolean }) => error.message.includes("stalled") && error.fatal !== true,
+  );
+});
+
 test("roles are never offered ask_agent delegation tools", async () => {
   const { evo, toolNames } = fakeEvolution(undefined);
   await evo.propose("architect", "ctx src/b.ts");
