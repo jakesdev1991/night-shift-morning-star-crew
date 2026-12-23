@@ -35,8 +35,24 @@ test("parseRoutes rejects bad accounts, backends, caps, missing reasons", () => 
   assert.throws(() => parseRoutes(bad((r) => { r.proposal.backend = "bedrock"; })), /backend/);
   assert.throws(() => parseRoutes(bad((r) => { r.proposal.maxOutputTokens = 0; })), /maxOutputTokens/);
   assert.throws(() => parseRoutes(bad((r) => { r.proposal.maxOutputTokens = 99999; })), /maxOutputTokens/);
+  assert.throws(() => parseRoutes(bad((r) => { r.proposal.maxOutputTokens = 16385; })), /maxOutputTokens/);
+  assert.throws(() => parseRoutes(bad((r) => { r.proposal.maxOutputTokens = 1.5; })), /maxOutputTokens/);
+  assert.throws(() => parseRoutes(bad((r) => { r.proposal.maxOutputTokens = "8192"; })), /maxOutputTokens/);
   assert.throws(() => parseRoutes(bad((r) => { delete r.proposal.reason; })), /reason/);
   assert.throws(() => parseRoutes(bad((r) => { delete r.synthesis; })), /missing stage/);
+});
+
+test("parseRoutes allows the raised 16384 ceiling for synthesis while defaults keep other stages unchanged", () => {
+  // Live 2026-12-23: synthesis at 8192 ended finish_reason "length" with no
+  // visible content, so the ceiling is 16384 while proposal/critique stay at 8192.
+  assert.equal(DEFAULT_ROUTES.synthesis.maxOutputTokens, 16384);
+  assert.equal(DEFAULT_ROUTES.proposal.maxOutputTokens, 8192);
+  assert.equal(DEFAULT_ROUTES.critique.maxOutputTokens, 8192);
+  const routes = parseRoutes(JSON.stringify({
+    ...validRoutes,
+    synthesis: { ...validRoutes.synthesis, maxOutputTokens: 16384 },
+  }));
+  assert.equal(routes.synthesis.maxOutputTokens, 16384);
 });
 
 test("loadRoutes falls back to defaults only when env is unset", () => {

@@ -30,9 +30,10 @@ Three layers, three jobs. Do not let them blur.
 
 ## Wiring
 
-- Default routes are unchanged behavior: all three stages direct to
-  `nvidia/nemotron-3.5-super-vl-120b-a12b` (proposal 1500 / critique 700 /
-  synthesis 2048 output tokens).
+- Default routes: all three stages direct to
+  `nvidia/nemotron-3.5-super-vl-120b-a12b` (proposal 8192 / critique 8192 /
+  synthesis 16384 output tokens; 16384 is the route ceiling after synthesis
+  hit `length` with zero visible content at 8192 live 2026-12-23).
 - Override via `NIGHT_SHIFT_ROUTES` JSON, e.g. route proposals to the
   LiteLLM pool:
 

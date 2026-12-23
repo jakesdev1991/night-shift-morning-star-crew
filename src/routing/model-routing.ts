@@ -100,6 +100,9 @@ export function assertLoopbackBaseUrl(baseUrl: string): string {
   return `${url.origin}/v1`;
 }
 
+/** Ceiling for routed output caps. Synthesis is a reasoning model whose visible JSON follows its reasoning budget. */
+export const MAX_ROUTE_OUTPUT_TOKENS = 16384;
+
 function parseRoutePolicy(stage: RouteStage, raw: unknown, options: ParseOptions = {}): RoutePolicy {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
     throw new Error(`route ${stage}: expected an object`);
@@ -120,8 +123,8 @@ function parseRoutePolicy(stage: RouteStage, raw: unknown, options: ParseOptions
     throw new Error(`route ${stage}: account must be "A", "B" or "default", got ${String(account)}`);
   }
   const maxOutputTokens = o.maxOutputTokens;
-  if (!Number.isSafeInteger(maxOutputTokens) || (maxOutputTokens as number) < 1 || (maxOutputTokens as number) > 8192) {
-    throw new Error(`route ${stage}: maxOutputTokens must be a safe integer in [1, 8192]`);
+  if (!Number.isSafeInteger(maxOutputTokens) || (maxOutputTokens as number) < 1 || (maxOutputTokens as number) > MAX_ROUTE_OUTPUT_TOKENS) {
+    throw new Error(`route ${stage}: maxOutputTokens must be a safe integer in [1, ${MAX_ROUTE_OUTPUT_TOKENS}]`);
   }
   const reason = o.reason;
   if (typeof reason !== "string" || !reason.trim()) {
@@ -217,7 +220,7 @@ export function parseRoutes(json: string, options: ParseOptions = {}): RouteSet 
 export const DEFAULT_ROUTES: RouteSet = {
   proposal: { backend: "direct", model: "nvidia/nemotron-3.5-super-vl-120b-a12b", account: "default", maxOutputTokens: 8192, reason: "reasoning model burns ~4000 reasoning tokens before answering; smaller caps truncate or force declines" },
   critique: { backend: "direct", model: "nvidia/nemotron-3.5-super-vl-120b-a12b", account: "default", maxOutputTokens: 8192, reason: "reasoning model: 4096 still truncated critiques live 2026-12-22 (unterminated JSON, length)" },
-  synthesis: { backend: "direct", model: "nvidia/nemotron-3.5-super-vl-120b-a12b", account: "default", maxOutputTokens: 8192, reason: "synthesis JSON truncated at 2048 live; reasoning needs headroom" },
+  synthesis: { backend: "direct", model: "nvidia/nemotron-3.5-super-vl-120b-a12b", account: "default", maxOutputTokens: 16384, reason: "synthesis JSON truncated at 2048 and 8192 ended with length and zero visible content live 2026-12-23; reasoning needs headroom" },
 };
 
 /** Load routes from env JSON, falling back to defaults. Fails closed on malformed JSON. */

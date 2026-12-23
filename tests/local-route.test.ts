@@ -180,6 +180,7 @@ test("local provider: direct validation, loopback request shape, metrics, timeou
   assert.throws(() => createLocalOpenAIProvider({ route: unsafe }), /loopback/);
   assert.throws(() => createLocalOpenAIProvider({ route: localCritiqueRoute(server.baseUrl, { pricing: { inputUsdPerToken: 1e-6, outputUsdPerToken: 0 } }) }), /exactly zero/);
   assert.throws(() => assertLocalRoute(localCritiqueRoute(server.baseUrl, { account: "A" as never })), /default/);
+  assert.throws(() => assertLocalRoute(localCritiqueRoute(server.baseUrl, { maxOutputTokens: 16384 })), /\[1, 8192\]/);
 
   const provider = createLocalOpenAIProvider({
     route: localCritiqueRoute(server.baseUrl),
