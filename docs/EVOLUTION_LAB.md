@@ -11,22 +11,33 @@ with commit-bound verification (`src/lab/tirion-evaluator.ts`),
 candidate-specific Sonar verification (`src/verification/candidate-sonar.ts`),
 and a bubblewrap sandbox for candidate test execution (`src/execution/sandbox.ts`).
 
-It still does **not** merge code, and no live provider or unattended Tirion
-run has been performed. `runEvolutionMission` with the `native` option is the
-supported production path; the single-shot planner remains as a test adapter.
-Tirion remains reservation-only metered (`TIRION_PER_CALL_METERING === false`)
-and must not be run unattended. The arena can now execute the candidate's
-test suite inside bubblewrap, and `createSandboxedTirionExecutor` runs the
-Tirion CLI itself inside bubblewrap (read-only root, tmpfs HOME, writable
-worktree, scrubbed environment, network on by default because Tirion needs
-its provider). `createTirionEvaluator` refuses unsandboxed injected
-executors unless `trustedExecutor: true` is passed explicitly. The broker
-charges the full reservation on failure by default (uncertain provider
-outcome); `onUncertainOutcome: "release"` opts out and is only appropriate
-when the provider was provably never called. Synthesis output is validated
-against the actual proposals (verbatim originals, parent IDs must exist),
-and evolution stages emit run-log events (proposals, critiques, variants,
-tournament, failures) as they happen.
+`runEvolutionMission` with the `native` option is the supported production
+path; the single-shot planner remains as a test adapter. The candidate arena
+path is wired end to end — proposals, critiques, synthesis, implementation,
+isolated tests, diff review, candidate-bound Sonar via a draft PR, tournament
+verdict, and a gate-checked winner merge — and is integration-tested offline
+with a scripted model and a fake Sonar. It is also live-demonstrated: a
+bounded arena smoke on `d2c6798` selected winner `candidate-minimal-risk-3`
+on real gates (`tests:pass`, `sonar:pass`, `review:pass`) and merged its PR
+#78 as `aa56e3c`; a second smoke on `56ca477` selected the same candidate
+(`tests:pass`, `sonar:pass`, `review:pass`, candidate commit `4051933`) but
+its automatic merge failed because PR #80 was still a draft (the `gh pr ready`
+fix from PR #74 was not on that base). The "Candidate arena" section below
+describes the path and the live evidence.
+
+Tirion itself remains reservation-only metered
+(`TIRION_PER_CALL_METERING === false`) and must not be run unattended. The
+Tirion evaluator executes a candidate's test suite inside bubblewrap, and
+`createSandboxedTirionExecutor` wraps the Tirion CLI in the same sandbox
+(read-only root, tmpfs HOME, writable worktree, scrubbed environment, network
+on by default because Tirion needs its provider). `createTirionEvaluator`
+refuses unsandboxed injected executors unless `trustedExecutor: true` is
+passed explicitly. The broker charges the full reservation on failure by
+default (uncertain provider outcome); `onUncertainOutcome: "release"` opts
+out and is only appropriate when the provider was provably never called.
+Synthesis output is validated against the actual proposals (verbatim
+originals, parent IDs must exist), and evolution stages emit run-log events
+(proposals, critiques, variants, tournament, failures) as they happen.
 
 ## Competition and replay
 
@@ -102,6 +113,18 @@ required. Do not use model-generated gate assertions as proof.
    commit is re-checked, then merged with `gh pr merge`; losing candidate PRs
    are closed with the reason; nothing merges directly to main.
 
+Live status (Dec 23 2026): the path is wired end to end, integration-tested
+offline with a scripted model and a fake Sonar, and now live-demonstrated on
+real gates. A bounded arena smoke on `d2c6798` selected winner
+`candidate-minimal-risk-3` (candidate commit `f1918a3`, `tests:pass`,
+`sonar:pass`, `review:pass`) and merged PR #78 as `aa56e3c`. A later smoke on
+`56ca477` selected the same candidate (candidate commit
+`4051933439d3160872dccaca2ca7e5f36d82bd3a`, `tests:pass`, `sonar:pass`,
+`review:pass`, candidate-bound Sonar gate `OK` on PR #80), but its automatic
+merge failed: `gh pr merge` reported "Pull Request is still a draft". The
+`gh pr ready` step (PR #74) was not on that base commit, so smoke8
+demonstrates live winner selection on real gates, not an unattended merge.
+
 Sonar analysis is produced by GitHub Actions on the PR (`sonar.yml`); the
 arena verifies the analysis exists for the candidate revision rather than
 trusting the model or the local test run. The runner caps candidate PRs per
@@ -157,10 +180,12 @@ names; values are never committed or logged. These are retrieval models,
 not chat models, so they do not join the contest-approved Omega chat list.
 Pass the reranker as `EvolutionMemory`'s third argument to rerank a wider
 cosine candidate pool before cutting to the requested limit. No live call
-to either model is made by CI; the wiring is covered by mock-provider tests. This generic adapter accepts a
-configured HTTPS endpoint and does not enforce the contest model-routing
-policy; the operator must confirm that an embedding provider is permitted.
-No live provider integration is claimed. The broker currently
+to either model is made by CI; the wiring is covered by mock-provider tests.
+This generic adapter accepts a configured HTTPS endpoint and does not enforce
+the contest model-routing policy; the operator must confirm that an embedding
+provider is permitted. No live call through these embedding or rerank
+adapters has been demonstrated; they have only been exercised against mock
+providers. The broker currently
 releases reservations on errors that may still have incurred provider costs;
 provider-side spend controls remain necessary. Index updates are not atomic
 across multiple processes and there is no automatic retention or deletion

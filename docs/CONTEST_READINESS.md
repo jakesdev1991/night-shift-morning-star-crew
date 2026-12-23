@@ -184,19 +184,20 @@ Classification after the merge:
 | Capability | Implemented | Tested | Demonstrated |
 | --- | --- | --- | --- |
 | Omega proposals → critiques → 4 synthesis variants | Yes | Yes (234/242 on branches; 259 on main) | Supervised live smoke 2026-12-22T14:06Z: 5 proposals, 20 critiques, 4 variants, 346,823 tokens / $6.91 accounted, log VALID (95 events), broker drained to 0 |
-| Tournament selects a winner on real gates | Yes — candidate arena wires implementation → isolated worktree → typecheck+tests → diff review → candidate-bound Sonar via draft PR → merge decision (`runs/arena-cycle.ts`) | Yes (offline: `tests/candidate-arena.test.ts`, `tests/candidate-rounds.test.ts`) | **Not yet** — the live 2026-12-22 smoke and the running six-hour run on `9ed1943` used the stub evaluator that supplied `unknown` gates; live arena smoke pending |
+| Tournament selects a winner on real gates | Yes — candidate arena wires implementation → isolated worktree → typecheck+tests → diff review → candidate-bound Sonar via draft PR → merge decision (`runs/arena-cycle.ts`) | Yes (offline: `tests/candidate-arena.test.ts`, `tests/candidate-rounds.test.ts`) | **Yes** — bounded arena smoke 2026-12-23 on `d2c6798` selected winner `candidate-minimal-risk-3` on real gates (`tests:pass`, `sonar:pass`, `review:pass`) and merged PR #78 as `aa56e3c`; a second smoke on `56ca477` selected the same candidate on real gates but its auto-merge failed on draft PR #80 (before PR #74) |
 | Tirion per-call metering | Loopback brokered proxy (default path for `runTirion` with a broker; sandboxed executor too) | Yes — real `tirion 0.5.0.983` subprocess against a loopback upstream, 1 request / 47 tokens, agrees with Tirion's own 42/5 report | **No** live-provider demonstration; `TIRION_PER_CALL_METERING === false`, unattended Tirion disabled |
 | Spending boundary | Byte upper-bound reservation, output cap clamp, zero/missing usage charges reservation, kill switch before reservation, `onSettle` reconciliation records | Adversarial tests | Not a vendor-invoice guarantee; provider-account spend caps remain operator-configured |
 | Crash recovery | Transactional checkpoints for crew workflow and evolution stages; broker TTL reaping | Fault-injection tests (kill mid-critique/synthesis, corrupt checkpoint fallback, SIGKILL pull-the-plug) | Offline only; no live interruption/restart run yet |
-| Candidate arena (Tirion + tests + candidate-bound Sonar) | Yes — `src/lab/candidate-arena.ts`, `src/verification/winner-merge.ts`, `src/verification/github-pr.ts`; implementation stage in `src/lab/candidate-implementer.ts`; runners use it via `runs/arena-cycle.ts` | Offline tests (`tests/candidate-arena.test.ts`, `tests/candidate-rounds.test.ts`) cover patch apply, isolated worktree, real checks, diff review, PR/Sonar polling, merge refusal and merge | **No live arena smoke yet** — the live six-hour run on `9ed1943` predates this wiring; a supervised arena smoke (`runs/arena-smoke.ts`) is the next required step |
+| Candidate arena (Tirion + tests + candidate-bound Sonar) | Yes — `src/lab/candidate-arena.ts`, `src/verification/winner-merge.ts`, `src/verification/github-pr.ts`; implementation stage in `src/lab/candidate-implementer.ts`; runners use it via `runs/arena-cycle.ts` | Offline tests (`tests/candidate-arena.test.ts`, `tests/candidate-rounds.test.ts`) cover patch apply, isolated worktree, real checks, diff review, PR/Sonar polling, merge refusal and merge | **Yes** — live arena smokes on 2026-12-23 with real gates: `d2c6798` merged PR #78 as `aa56e3c`; `56ca477` selected winner `candidate-minimal-risk-3` (PR #80 Sonar `OK`) but its merge failed while PR #80 was a draft |
 
 ### Current blockers (in order)
 
-1. **Live arena smoke** — the real gate wiring is merged but the live run on
-   `9ed1943` predates it. Needs a supervised `runs/arena-smoke.ts` run to
-   demonstrate candidate implementation, isolated tests, candidate-bound
-   Sonar verification and (if all gates are green) a winner merge through
-   its PR, or a blocked verdict with a real gate reason.
+1. **Winner merge on a base with PR #74** — live winner selection on real
+   gates is demonstrated (smoke8 on `56ca477`: winner `candidate-minimal-risk-3`,
+   `tests:pass`, `sonar:pass`, `review:pass`, PR #80), and a gate-checked
+   winner merge is demonstrated on `d2c6798` (PR #78 merged as `aa56e3c`).
+   Smoke8's own merge failed because its PR was still a draft (PR #74
+   postdates that base); PR #80 is still open as a draft.
 2. **Live-provider Tirion per-call metering** — loopback path verified;
    one supervised live Tirion run through the proxy is required before
    `TIRION_PER_CALL_METERING` can flip and before any unattended Tirion.
