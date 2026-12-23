@@ -240,29 +240,39 @@ export const DEFAULT_DISPATCH_CAPS: Required<{ [K in keyof DispatchCaps]: Record
  * stored critiques are unchanged.
  */
 export function compactCritiquesForSynthesis(critiques: PeerCritique[]): Array<Record<string, unknown>> {
-  return critiques.map((critique) => ({
-    proposalId: critique.proposalId,
-    criticRole: critique.criticRole,
-    verdict: critique.verdict,
-    weaknesses: critique.weaknesses,
-    missingConsiderations: critique.missingConsiderations,
-    citations: critique.citations,
-    ...(critique.suggestedVerification?.length ? { suggestedVerification: critique.suggestedVerification } : {}),
-    ...(critique.confidence !== undefined ? { confidence: critique.confidence } : {}),
-    ...(critique.speculative !== undefined ? { speculative: critique.speculative } : {}),
-    ...(critique.findings?.length
-      ? {
-        findings: critique.findings.map((finding) => ({
-          description: finding.description,
-          type: finding.type,
-          classification: finding.classification,
-          citations: finding.citations,
-          ...(finding.suggestedVerification?.length ? { suggestedVerification: finding.suggestedVerification } : {}),
-          ...(finding.independentVerification ? { independentVerification: finding.independentVerification } : {}),
-        })),
-      }
-      : {}),
-  }));
+  return critiques.map((critique) => {
+    // The orchestrator copies every weakness/missingConsideration into
+    // `findings` (source weakness|missingConsideration). Sending both copies
+    // doubled the synthesis payload; keep the finding entry (with its type
+    // and classification) and send only list items no finding already states.
+    const findingTexts = new Set((critique.findings ?? []).map((finding) => finding.description));
+    const weaknesses = critique.weaknesses.filter((item) => !findingTexts.has(item));
+    const missingConsiderations = critique.missingConsiderations.filter((item) => !findingTexts.has(item));
+    return {
+      proposalId: critique.proposalId,
+      criticRole: critique.criticRole,
+      verdict: critique.verdict,
+      ...(weaknesses.length ? { weaknesses } : {}),
+      ...(missingConsiderations.length ? { missingConsiderations } : {}),
+      citations: critique.citations,
+      ...(critique.suggestedVerification?.length ? { suggestedVerification: critique.suggestedVerification } : {}),
+      ...(critique.confidence !== undefined ? { confidence: critique.confidence } : {}),
+      ...(critique.speculative !== undefined ? { speculative: critique.speculative } : {}),
+      ...(critique.findings?.length
+        ? {
+          findings: critique.findings.map((finding) => ({
+            description: finding.description,
+            source: finding.source,
+            type: finding.type,
+            classification: finding.classification,
+            citations: finding.citations,
+            ...(finding.suggestedVerification?.length ? { suggestedVerification: finding.suggestedVerification } : {}),
+            ...(finding.independentVerification ? { independentVerification: finding.independentVerification } : {}),
+          })),
+        }
+        : {}),
+    };
+  });
 }
 
 export function createBrokeredEvolution(options: {
@@ -516,7 +526,8 @@ export function createBrokeredEvolution(options: {
     },
     synthesize: async (proposals, critiques, context, summary) => {
       const evidenceBlock = summary ? `\n\n${formatSynthesisEvidence(summary)}` : "";
-      const prompt = `${SYNTHESIS_BRIEF}\n\nCONTEXT:\n${context}${evidenceBlock}\n\nPROPOSALS:\n${JSON.stringify(proposals)}\n\nCRITIQUES (compact; classifications are orchestrator-assigned):\n${JSON.stringify(compactCritiquesForSynthesis(critiques))}\n\nRespond as JSON: {"variants":[{"kind":"standalone"|"synthesized"|"minimal-risk"|"high-impact","description":string,"parentProposalIds":string[],"retained":string[],"discarded":string[],"combined":string[],"rationale":string}]}. Exactly 4 variants, one per kind. Keep it compact so the JSON fits the output cap: description and rationale at most 240 characters each; retained, discarded and combined at most 3 items each, at most 80 characters per item. No prose outside the JSON object.`;
+      const parentIds = proposals.map((p) => p.id).join(", ");
+      const prompt = `${SYNTHESIS_BRIEF}\n\nCONTEXT:\n${context}${evidenceBlock}\n\nPROPOSALS:\n${JSON.stringify(proposals)}\n\nCRITIQUES (compact; classifications are orchestrator-assigned):\n${JSON.stringify(compactCritiquesForSynthesis(critiques))}\n\nRespond as JSON: {"variants":[{"kind":"standalone"|"synthesized"|"minimal-risk"|"high-impact","description":string,"parentProposalIds":string[],"retained":string[],"discarded":string[],"combined":string[],"rationale":string}]}. Exactly 4 variants, one per kind. parentProposalIds MUST be drawn from: ${parentIds} (at least one per variant). Keep it compact so the JSON fits the output cap: description and rationale at most 240 characters each; retained, discarded and combined at most 3 items each, at most 80 characters per item. No prose outside the JSON object.`;
       try {
         return parseSynthesis(await call("synthesis", prompt), proposals);
       } catch (error) {

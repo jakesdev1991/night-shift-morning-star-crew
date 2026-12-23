@@ -43,6 +43,8 @@ export const CRITIQUE_JSON_CONTRACT = `Respond with ONLY a JSON object matching 
 Rules:
 - "citations" MUST be a JSON array of strings naming repository files (optionally with #Lstart-Lend), for example ["src/evidence/run-log.ts"]. Never a single string, never objects.
 - Every finding's "citations" is likewise a JSON array of strings (empty array allowed for an unproven concern).
+- "weaknesses", "missingConsiderations" and "suggestedVerification" MUST be JSON arrays of strings (never a single string or objects); every finding's "suggestedVerification" is also a JSON array of strings.
 - "confidence" is a number in [0, 1]. "speculative" is true when you could not verify the concern.
+- Keep the JSON compact: at most 5 weaknesses, 5 missingConsiderations and 5 findings; every string item at most 240 characters. Do not repeat a weakness verbatim inside "findings".
 - You are an advisory reviewer: do not assign evidence classifications (CONFIRMED/SUPPORTED/HYPOTHESIS/etc.), do not claim a defect is proven, and list the verification steps instead.
 - No prose outside the JSON object.`;

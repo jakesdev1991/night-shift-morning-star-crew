@@ -12,6 +12,7 @@ import { CodebaseStore } from "../src/forge/store.ts";
 import { createForgeRoleContext } from "../src/forge/role-context.ts";
 import type { PeerCritique } from "../src/lab/evolution-rounds.ts";
 import type { CritiqueFinding } from "../src/lab/critique-evidence.ts";
+import { CRITIQUE_JSON_CONTRACT } from "../src/lab/evolution-roles.ts";
 
 const evidenceHash = "a".repeat(64);
 
@@ -56,6 +57,7 @@ test("compactCritiquesForSynthesis keeps semantic fields and drops internal evid
   const findings = compact.findings as Array<Record<string, unknown>>;
   assert.deepEqual(findings[0], {
     description: "failure handling under-specified",
+    source: "weakness",
     type: "reliability",
     classification: "SUPPORTED",
     citations: ["src/a.ts"],
@@ -65,9 +67,31 @@ test("compactCritiquesForSynthesis keeps semantic fields and drops internal evid
   assert.equal("id" in findings[0], false);
   assert.equal("evidence" in findings[0], false);
   assert.equal("sourceCritic" in findings[0], false);
-  assert.equal("source" in findings[0], false);
   assert.equal("proposalId" in findings[0], false);
   assert.ok(!JSON.stringify(compact).includes(evidenceHash), "content hashes are not sent to synthesis");
+});
+
+test("compactCritiquesForSynthesis drops weakness/missing list copies already carried as findings", () => {
+  const duplicated: PeerCritique = {
+    ...critique,
+    weaknesses: ["failure handling under-specified", "extra weakness not in findings"],
+    missingConsiderations: ["failure handling under-specified"],
+    findings: [finding],
+  };
+  const [compact] = compactCritiquesForSynthesis([duplicated]) as Array<Record<string, unknown>>;
+  assert.deepEqual(compact.weaknesses, ["extra weakness not in findings"], "duplicate weakness dropped from the list copy");
+  assert.equal("missingConsiderations" in compact, false, "duplicate missing consideration dropped from the list copy");
+  const findings = compact.findings as Array<Record<string, unknown>>;
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].description, "failure handling under-specified");
+  assert.equal(findings[0].source, "weakness");
+});
+
+test("critique contract requires array field types and bounds critique verbosity", () => {
+  assert.match(CRITIQUE_JSON_CONTRACT, /"weaknesses", "missingConsiderations" and "suggestedVerification" MUST be JSON arrays of strings/);
+  assert.match(CRITIQUE_JSON_CONTRACT, /every finding's "suggestedVerification" is also a JSON array of strings/);
+  assert.match(CRITIQUE_JSON_CONTRACT, /at most 5 weaknesses, 5 missingConsiderations and 5 findings; every string item at most 240 characters/);
+  assert.match(CRITIQUE_JSON_CONTRACT, /Do not repeat a weakness verbatim inside "findings"/);
 });
 
 test("compactCritiquesForSynthesis omits empty optional fields", () => {
@@ -106,7 +130,9 @@ test("synthesis prompt carries compact critiques: classifications present, ledge
   await evolution.synthesize(proposals, [critique], "CTX");
   assert.match(captured, /CRITIQUES \(compact; classifications are orchestrator-assigned\)/);
   assert.match(captured, /"classification":"SUPPORTED"/);
+  assert.match(captured, /"source":"weakness"/);
   assert.match(captured, /"weaknesses":\["weakness one"\]/);
+  assert.match(captured, /parentProposalIds MUST be drawn from: p1/);
   assert.match(captured, /"independentVerification":\{"outcome":"confirmed","evidence":"test x failed"\}/);
   assert.ok(!captured.includes(evidenceHash), "evidence ledger hash not sent");
   assert.ok(!captured.includes("f-deadbeef"), "finding id not sent");
