@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, appendFile, readFile } from "node:fs/promises";
+import { mkdir, open, readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { redact } from "../reporting/events.ts";
 
@@ -65,7 +65,7 @@ export class RunLog {
   /** Append an event. Appends are serialized within this process. */
   append(type: string, data: Record<string, unknown> = {}): Promise<RunEvent> {
     const op = this.queue.then(() => this.appendNow(type, data));
-    this.queue = op.catch(() => undefined);
+    this.queue = op;
     return op;
   }
 
@@ -75,7 +75,13 @@ export class RunLog {
     const safeData = JSON.parse(redact(JSON.stringify(data))) as Record<string, unknown>;
     const base = { seq: this.seq + 1, at: new Date().toISOString(), runId: this.runId, type, data: safeData, prevHash: this.tail };
     const event: RunEvent = { ...base, hash: hashEvent(base) };
-    await appendFile(this.path, `${JSON.stringify(event)}\n`, "utf8");
+    const handle = await open(this.path, "a");
+    try {
+      await handle.write(`${JSON.stringify(event)}\n`);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
     this.tail = event.hash;
     this.seq = event.seq;
     return event;
