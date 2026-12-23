@@ -13,6 +13,7 @@ import { verifyCandidatePrSonar } from "../src/verification/candidate-sonar.ts";
 import { createGithubPrOps, assertBranchName, parsePrNumber, type CommandRunner, type CommandResult } from "../src/verification/github-pr.ts";
 import { attemptWinnerMerge } from "../src/verification/winner-merge.ts";
 import { attestationEvidence } from "../src/lab/candidate-attestation.ts";
+import { previewPatch } from "../src/lab/worktree.ts";
 import type { LabCandidate, LabResult } from "../src/lab/tournament.ts";
 
 const git = (cwd: string, ...args: string[]): string => execFileSync("git", args, { cwd, encoding: "utf8" });
@@ -580,6 +581,65 @@ test("losing candidate PRs are closed with the reason and close failures are log
   });
   assert.equal(loserClosed.merged, false);
   assert.deepEqual(closed, [7, 8]);
+});
+
+test("recount fallback applies a diff whose hunk counts are wrong but whose context matches", async () => {
+  const repo = await tempRepo();
+  try {
+    const patch = [
+      "diff --git a/src/value.ts b/src/value.ts",
+      "--- a/src/value.ts",
+      "+++ b/src/value.ts",
+      "@@ -1,7 +1,7 @@",
+      "-export const value = 1;",
+      "+export const value = 5;",
+      "",
+    ].join("\n");
+    const preview = await previewPatch({ repo: repo.dir, baseCommit: repo.base, patch });
+    assert.equal(preview.ok, true);
+    if (preview.ok) {
+      assert.equal(preview.mode, "--recount");
+      assert.deepEqual(preview.changedPaths, ["src/value.ts"]);
+    }
+    const arena = createCandidateArena(passingDeps({ repoRoot: repo.dir, baseCommit: repo.base }));
+    const evaluation = await arena.evaluate({ id: "candidate-recount", description: "r", changedPaths: ["src/value.ts"], patch });
+    const tests = evaluation.gates.find((gate) => gate.name === "tests");
+    assert.equal(tests?.state, "pass");
+    assert.match(tests?.evidence ?? "", /patch=--recount checks:/);
+    const strict = await previewPatch({ repo: repo.dir, baseCommit: repo.base, patch: patchForValue("export const value = 1;", "export const value = 2;") });
+    assert.equal(strict.ok, true);
+    if (strict.ok) assert.equal(strict.mode, "strict");
+  } finally {
+    await repo.cleanup();
+  }
+});
+
+test("implementation context omits a file that does not fit instead of truncating it", async () => {
+  const repo = await tempRepo();
+  try {
+    await writeFile(join(repo.dir, "src", "first.ts"), "export const first = 1;\n".repeat(200));
+    await writeFile(join(repo.dir, "src", "second.ts"), "export const second = 2;\n".repeat(150));
+    git(repo.dir, "add", "src/first.ts", "src/second.ts");
+    git(repo.dir, "commit", "-qm", "add files");
+    const base = git(repo.dir, "rev-parse", "HEAD").trim();
+    const variant = {
+      kind: "standalone" as const, description: "d", parentProposalIds: ["proposal-architect"],
+      retained: [], discarded: [], combined: [], rationale: "r",
+    };
+    const proposals = [{
+      id: "proposal-architect", role: "architect" as const, summary: "s",
+      changes: [{ path: "src/first.ts", description: "d" }, { path: "src/second.ts", description: "d" }],
+      risks: [], evidenceRefs: ["src/first.ts"],
+    }];
+    const context = await buildImplementContext({ repoRoot: repo.dir, baseCommit: base, variant, proposals });
+    assert.match(context, /src\/first\.ts @ .* \(complete file\)/);
+    assert.match(context, /src\/second\.ts \(omitted: does not fit the prompt budget; out of scope for this patch\)/);
+    assert.ok(!context.includes("second = 2;\n".repeat(150)), "second file content is never partially included");
+    const prompt = buildImplementPrompt({ mission: { goal: "g", baseCommit: base }, variant, proposals, sourceContext: context });
+    assert.match(prompt, /Scope rule: implement the variant using ONLY the complete files provided above/);
+  } finally {
+    await repo.cleanup();
+  }
 });
 
 test("arena status of environment binary and node_modules symlink does not leak into commits", async () => {

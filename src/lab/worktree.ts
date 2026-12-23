@@ -8,8 +8,20 @@ import { resolveBinary } from "../execution/binaries.ts";
 const exec = promisify(execFile);
 
 export type PatchPreview =
-  | { ok: true; changedPaths: string[] }
+  | { ok: true; changedPaths: string[]; mode: string }
   | { ok: false; reason: string };
+
+/**
+ * Patch application modes tried in order: strict `git apply`, then hunk-count
+ * recount (a model-written diff often miscounts hunk lines while the context
+ * itself is exact), then whitespace-tolerant recount. The mode actually used
+ * is returned so candidate evaluation applies the same patch the same way.
+ */
+export const PATCH_APPLY_MODES: readonly (readonly string[])[] = [
+  [],
+  ["--recount"],
+  ["--recount", "--ignore-whitespace"],
+];
 
 /**
  * Dry-run a candidate patch in a detached worktree at the base commit: it
@@ -35,17 +47,24 @@ export async function previewPatch(options: { repo: string; baseCommit: string; 
     await writeFile(patchFile, options.patch, { mode: 0o400 });
     await exec(git, ["worktree", "add", "--detach", worktree, base], { cwd: options.repo });
     added = true;
-    try {
-      await exec(git, ["apply", "--", patchFile], { cwd: worktree, maxBuffer: 4_000_000 });
-    } catch (error) {
-      const failure = error as { stderr?: string; stdout?: string };
-      return { ok: false, reason: ((failure.stderr ?? "") + (failure.stdout ?? "")).trim().slice(0, 300) || "git apply failed" };
+    let mode = "";
+    let applyError = "";
+    for (const candidateMode of PATCH_APPLY_MODES) {
+      try {
+        await exec(git, ["apply", ...candidateMode, "--", patchFile], { cwd: worktree, maxBuffer: 4_000_000 });
+        mode = candidateMode.join(" ").trim() || "strict";
+        break;
+      } catch (error) {
+        const failure = error as { stderr?: string; stdout?: string };
+        applyError = ((failure.stderr ?? "") + (failure.stdout ?? "")).trim().slice(0, 300) || "git apply failed";
+      }
     }
+    if (!mode) return { ok: false, reason: applyError };
     await exec(git, ["add", "-N", "--", "."], { cwd: worktree });
     const changed = await exec(git, ["diff", "--name-only", "-z", "--", "."], { cwd: worktree, maxBuffer: 4_000_000 });
     const changedPaths = changed.stdout.split("\0").filter(Boolean);
     if (changedPaths.length === 0) return { ok: false, reason: "patch applies but changes no files" };
-    return { ok: true, changedPaths };
+    return { ok: true, changedPaths, mode };
   } catch (error) {
     return { ok: false, reason: (error as Error).message.slice(0, 200) };
   } finally {

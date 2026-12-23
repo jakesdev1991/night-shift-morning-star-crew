@@ -23,6 +23,7 @@ import { resolveBinary } from "../execution/binaries.ts";
 import { attestationEvidence, sha256, type CandidateAttestation } from "./candidate-attestation.ts";
 import type { CandidateEvaluation, LabCandidate, LabGate } from "./tournament.ts";
 import { reviewDiff } from "../verification/diff-review.ts";
+import { PATCH_APPLY_MODES } from "./worktree.ts";
 import type { SonarVerification } from "../verification/candidate-sonar.ts";
 
 const execFileAsync = promisify(execFile);
@@ -221,22 +222,36 @@ export function createCandidateArena(deps: CandidateArenaDeps): CandidateArena {
           // A missing dependency link surfaces as a check failure below.
         }
       }
-      const check = await runGit(["apply", "--check", "--", patchFile], worktree);
-      if (!check.ok) {
-        const reason = `patch does not apply: ${(check.stderr || check.stdout).trim().slice(0, 300)}`;
-        await emit("evolution.candidate_patch_failed", { candidateId: candidate.id, gitStatus: errorEvidence(check) });
+      // Apply with the same fallback chain previewPatch used: strict first,
+      // then hunk recount, then whitespace-tolerant recount.
+      let appliedArgs: readonly string[] = [];
+      let appliedMode = "";
+      let applyFailure: GitResult | null = null;
+      for (const candidateMode of PATCH_APPLY_MODES) {
+        const check = await runGit(["apply", "--check", ...candidateMode, "--", patchFile], worktree);
+        if (!check.ok) {
+          applyFailure = check;
+          continue;
+        }
+        const applied = await runGit(["apply", ...candidateMode, "--", patchFile], worktree);
+        if (!applied.ok) {
+          applyFailure = applied;
+          continue;
+        }
+        appliedArgs = candidateMode;
+        appliedMode = candidateMode.join(" ").trim() || "strict";
+        applyFailure = null;
+        break;
+      }
+      if (applyFailure) {
+        const reason = `patch does not apply: ${(applyFailure.stderr || applyFailure.stdout).trim().slice(0, 300)}`;
+        await emit("evolution.candidate_patch_failed", { candidateId: candidate.id, gitStatus: errorEvidence(applyFailure) });
         return failedGates(reason);
       }
-      const applied = await runGit(["apply", "--", patchFile], worktree);
-      if (!applied.ok) {
-        const reason = `git apply failed: ${(applied.stderr || applied.stdout).trim().slice(0, 300)}`;
-        await emit("evolution.candidate_patch_failed", { candidateId: candidate.id, gitStatus: errorEvidence(applied) });
-        return failedGates(reason);
-      }
-      // The changed paths come from the patch itself (`git apply --numstat`),
-      // never from the worktree status: a linked node_modules directory is
-      // untracked and must never enter the candidate commit.
-      const numstat = await runGit(["apply", "--numstat", "--", patchFile], worktree);
+      // The changed paths come from the patch itself (`git apply --numstat`
+      // with the same mode), never from the worktree status: a linked
+      // node_modules directory is untracked and must never enter the commit.
+      const numstat = await runGit(["apply", "--numstat", ...appliedArgs, "--", patchFile], worktree);
       const changedPaths = numstat.stdout
         .split("\n")
         .map((line) => line.split("\t"))
@@ -272,7 +287,7 @@ export function createCandidateArena(deps: CandidateArenaDeps): CandidateArena {
       const testsGate: LabGate = {
         name: "tests",
         state: checks.passed ? "pass" : "fail",
-        evidence: `${attestationEvidence(attestation)} checks: ${checks.evidence}`,
+        evidence: `${attestationEvidence(attestation)} patch=${appliedMode} checks: ${checks.evidence}`,
       };
       const review = reviewDiff({ diff: diffText, changedPaths });
       const reviewGate: LabGate = {
