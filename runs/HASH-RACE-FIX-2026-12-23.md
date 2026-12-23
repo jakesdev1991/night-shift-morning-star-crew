@@ -48,7 +48,19 @@ Pre-fix reproduction: the same test file run against `origin/main` `d2c6798` (be
 | Cross-process lock implemented | IMPLEMENTED |
 | Lock unit + real-child-process concurrency tests | TESTED (local) |
 | Full local suite / typecheck / build / coverage | TESTED (local) |
-| CI + Sonar green, PR merged to main | see below |
+| CI + Sonar green, PR merged to main | DONE — PR #75, merge commit `cd5f09d9064e66f770189063beb4f58e6d5dc86e`, merged 2026-12-23 14:28:16Z (09:28 EST) |
 | Live six-hour/smoke runs re-verified with the fix | NOT DEMONSTRATED (live runs are on distinct paths and were intentionally not interrupted) |
 
-(Remaining fields filled in after PR/merge — see bottom of file.)
+## Merge evidence (PR #75)
+
+- PR: https://github.com/jakesdev1991/night-shift-morning-star-crew/pull/75
+- Checks at merge: `test` pass, `sonar` pass, `SonarCloud Code Analysis` pass, `gitleaks` pass (no Lean job triggered — paths filter excludes `src/evidence/`).
+- SonarCloud API (`/api/qualitygates/project_status?projectKey=jakesdev1991_night-shift-morning-star-crew&pullRequest=75`): status OK — new_reliability_rating 1, new_security_rating 1, new_maintainability_rating 1, new_coverage 89.3, new_duplicated_lines_density 0.0, new_security_hotspots_reviewed 100.0; open issues 0.
+- Merged main `cd5f09d` re-verified locally: `npm run typecheck` exit 0, `npm test` 385/385 pass.
+- Local gates before push: typecheck PASS, test 385/385, build PASS, test:coverage PASS (`run-log.ts` 93.33% line / 89.29% branch).
+
+## Not verified / limits
+
+- No live smoke or six-hour run was executed against the new lock in this session (by instruction, live runs were not interrupted and no live provider calls were made). The cross-process behavior is proven by real child processes over a shared file, not by a live mission.
+- Foreign-host locks are never reclaimed by design; a crashed writer on a different host would need manual removal before `lockWaitMs` expiry (15s default) times out the append.
+- The lock is a local-filesystem lock; it assumes POSIX O_EXCL semantics on a shared local filesystem (not NFS).
