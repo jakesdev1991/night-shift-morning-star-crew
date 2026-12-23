@@ -68,10 +68,14 @@ required. Do not use model-generated gate assertions as proof.
    call is one direct provider turn (low reasoning effort, no Omega agent
    loop — a continuation turn after a truncated answer billed a second
    dispatch that then stalled for 8 minutes live). The implementation prompt
-   carries at most 2 base-commit files / 6k chars each / 12k total, and the
-   runners raise `OMEGA_MODEL_FIRST_BYTE_TIMEOUT_MS` to 600000 unless already
-   set: with the 240s default a live implementation call stalled before its
-   first streamed byte. The diff is dry-run applied
+   carries complete base-commit files only — never a file sliced mid-function
+   — within a 6k-char budget (typically one small file, prompt ≈7k chars),
+   and a file that does not fit is omitted with an explicit out-of-scope
+   note. The runners raise `OMEGA_MODEL_FIRST_BYTE_TIMEOUT_MS` to 600000
+   unless already set: with the 240s default a live implementation call
+   stalled before its first streamed byte. Patches are applied strict first,
+   then `--recount`, then `--recount --ignore-whitespace`, and the mode used
+   is recorded in the tests gate evidence; the diff is dry-run applied
    with `previewPatch`; a variant whose patch does not apply becomes a
    candidate with `changedPaths: []` and an `implementationError` (one repair
    attempt is allowed).
