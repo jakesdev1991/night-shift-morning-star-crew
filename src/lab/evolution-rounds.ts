@@ -749,11 +749,19 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
       let changedPaths: string[] = [];
       let summary = "";
       let failure: string | undefined;
+      let failureExcerpt: string | undefined;
       let refused = false;
       let promptChars = 0;
       for (let attempt = 1; attempt <= 2 && !patch && !refused; attempt += 1) {
         try {
-          const prompt = buildImplementPrompt({ mission, variant, proposals: active, sourceContext: implContext, repair: attempt > 1 ? failure : undefined });
+          const prompt = buildImplementPrompt({
+            mission,
+            variant,
+            proposals: active,
+            sourceContext: implContext,
+            repair: attempt > 1 ? failure : undefined,
+            repairExcerpt: attempt > 1 ? failureExcerpt : undefined,
+          });
           promptChars = prompt.length;
           const draft = await deps.implement(prompt, variant);
           if (!draft.patch.trim()) {
@@ -769,6 +777,9 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
               summary = draft.summary;
             } else {
               failure = `patch does not apply: ${preview.reason}`;
+              // The model's own diff is the offending output: show it back so
+              // the repair can fix the exact context anchor.
+              failureExcerpt = draft.patch;
             }
           }
         } catch (error) {
@@ -776,10 +787,14 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
           const fatal = FATAL_ERROR_RE.test(message) || (typeof error === "object" && error !== null && (error as { fatal?: boolean }).fatal === true);
           if (fatal) throw error instanceof Error ? error : new Error(message);
           failure = message;
+          // Brokered implement calls attach the raw model output as
+          // `excerpt`; carry it into the single repair prompt.
+          const excerpt = typeof error === "object" && error !== null ? (error as { excerpt?: unknown }).excerpt : undefined;
+          failureExcerpt = typeof excerpt === "string" && excerpt.trim() ? excerpt : undefined;
         }
         await emit("evolution.implement_attempt", {
           id, kind: variant.kind, attempt, ok: Boolean(patch), promptChars, contextChars: implContext.length,
-          ...(patch ? {} : { error: (failure ?? "no patch").slice(0, 300) }),
+          ...(patch ? {} : { error: (failure ?? "no patch").slice(0, 300), excerptChars: failureExcerpt?.length ?? 0 }),
         });
       }
       if (patch) {

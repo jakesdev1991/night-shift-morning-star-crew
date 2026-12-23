@@ -645,7 +645,11 @@ export function createBrokeredEvolution(options: {
       try {
         return parseImplementation(EXTRACTORS.object(text));
       } catch (error) {
-        throw new Error(`implementation invalid: ${(error as Error).message}`);
+        const failure = new Error(`implementation invalid: ${(error as Error).message}`) as Error & { excerpt?: string };
+        // Attach the offending model output so the single repair attempt can
+        // show the model what it actually emitted instead of retrying blind.
+        if (text.trim()) failure.excerpt = text;
+        throw failure;
       }
     },
   };
