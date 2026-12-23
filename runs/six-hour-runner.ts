@@ -123,7 +123,10 @@ while (Date.now() < deadline) {
     const result = await runEvolutionMission({
       mission: {
         kind: "evolution",
-        goal: `Improve evidence quality and reliability in src/evidence, src/reporting, and src/safety without changing public APIs (cycle ${cycle})`,
+        // Concrete file paths: mission.goalFiles() extracts them to seed the
+        // shared context. The 2-hour run showed a directory-only goal left
+        // propose roles without target file contents (1/5 proposals, declines).
+        goal: `Improve evidence quality and reliability in src/evidence/run-log.ts, src/evidence/capsule.ts, and src/reporting/run-report.ts without changing public APIs (cycle ${cycle})`,
         baseCommit,
       },
       memory,
