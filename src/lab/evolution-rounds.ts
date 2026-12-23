@@ -521,19 +521,30 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
   const allFindings: CritiqueFinding[] = [];
   for (const critique of critiques) {
     const rawFindings: Array<{ description: string; source: CritiqueFinding["source"]; type: FindingType; citations: string[]; suggestedVerification?: string[] }> = [];
-    for (const finding of critique.findings ?? []) {
+    const existingFindings = critique.findings ?? [];
+    // A restored critique may already contain findings derived from its
+    // weaknesses/missing considerations (classification checkpoint). Reusing
+    // them keeps resume idempotent instead of re-deriving duplicates.
+    const derived = new Set(
+      existingFindings
+        .filter((finding) => finding.source === "weakness" || finding.source === "missingConsideration")
+        .map((finding) => `${finding.source}:${findingId(finding.description)}`),
+    );
+    for (const finding of existingFindings) {
       rawFindings.push({
         description: finding.description,
-        source: "explicit",
+        source: finding.source ?? "explicit",
         type: finding.type ?? "other",
         citations: [...finding.citations],
         suggestedVerification: finding.suggestedVerification,
       });
     }
     for (const weakness of critique.weaknesses) {
+      if (derived.has(`weakness:${findingId(weakness)}`)) continue;
       rawFindings.push({ description: weakness, source: "weakness", type: defaultFindingTypeForRole(critique.criticRole), citations: [...critique.citations] });
     }
     for (const missing of critique.missingConsiderations) {
+      if (derived.has(`missingConsideration:${findingId(missing)}`)) continue;
       rawFindings.push({ description: missing, source: "missingConsideration", type: defaultFindingTypeForRole(critique.criticRole), citations: [...critique.citations] });
     }
     const distinctCitations = [...new Set([...critique.citations, ...rawFindings.flatMap((f) => f.citations)])];

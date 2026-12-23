@@ -269,3 +269,38 @@ test("a fatal broker stop during critique aborts instead of burning the remainin
   await assert.rejects(() => runOmegaEvolution(run.deps), /budget exhausted/);
   assert.equal(critiqueCalls, 2, "remaining critics are never called after the fatal stop");
 });
+
+test("resuming after findings classification does not duplicate findings or re-emit duplicate events", async () => {
+  const dir = await checkpointDir();
+  let unique = 0;
+  const critique: EvolutionRoundsDeps["critique"] = async (critic, proposal) => {
+    unique += 1;
+    return {
+      weaknesses: [`weakness ${unique} in ${proposal.id} from ${critic}`],
+      missingConsiderations: [`missing consideration ${unique} in ${proposal.id} from ${critic}`],
+      citations: [citation],
+      verdict: "challenge",
+    };
+  };
+  const killed = makeRun({
+    critique,
+    synthesize: async () => { throw new Error("killed during synthesis"); },
+  }, dir);
+  await assert.rejects(() => runOmegaEvolution(killed.deps), /killed during synthesis/);
+  const firstSummary = killed.events.find((e) => e.type === "evolution.findings.summary")!;
+  assert.equal(firstSummary.data.findings, 40);
+  assert.equal(firstSummary.data.duplicates, 0);
+  assert.equal(killed.events.filter((e) => e.type === "evolution.finding_duplicate").length, 0);
+
+  const resumed = makeRun({ critique }, dir);
+  const result = await runOmegaEvolution(resumed.deps);
+  assert.equal(resumed.counts.propose, 0);
+  assert.equal(resumed.counts.critique, 0, "all critiques restored from findings-classification checkpoint");
+  const resumeEvent = resumed.events.find((e) => e.type === "evolution.resume");
+  assert.equal(resumeEvent?.data.source, "findings-classification");
+  const resumedSummary = resumed.events.find((e) => e.type === "evolution.findings.summary")!;
+  assert.equal(resumedSummary.data.findings, 40, "restored findings are not re-derived");
+  assert.equal(resumedSummary.data.duplicates, 0);
+  assert.equal(resumed.events.filter((e) => e.type === "evolution.finding_duplicate").length, 0);
+  assert.equal(result.critiques.flatMap((c) => c.findings ?? []).length, 40);
+});
