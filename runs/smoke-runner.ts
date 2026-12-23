@@ -1,13 +1,10 @@
 import { SafetyBroker } from "../src/safety/broker.ts";
-import { createGatewayProvider } from "../src/crew/omega.ts";
-import { createBrokeredEvolution } from "../src/lab/brokered-evolution.ts";
-import { runEvolutionMission } from "../src/lab/mission.ts";
 import { RunLog, verifyRunLog } from "../src/evidence/run-log.ts";
-import { loadRoutes } from "../src/routing/model-routing.ts";
 import { morningReportFromRunLog } from "../src/reporting/run-report.ts";
 import { buildCodeIntelligence } from "../src/intelligence/index-manager.ts";
 import { Forge } from "../src/forge/forge.ts";
 import { createForgeRetrieval, describeForgeRetrieval } from "../src/forge/retrieval-wiring.ts";
+import { runArenaCycle } from "./arena-cycle.ts";
 import { writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -28,7 +25,6 @@ const started = new Date().toISOString();
 await runLog.append("smoke.start", { summary: "supervised live smoke, native Omega evolution, no Tirion", model: process.env.OMEGA_MODEL });
 let outcome = "unknown";
 try {
-  const routes = loadRoutes();
   // Goal + symbol context must reach the roles; without intelligence and
   // repoRoot the mission context was empty and every role declined
   // (proven live 2026-12-22). The goal itself is prepended by
@@ -44,31 +40,28 @@ try {
   const embedOnIndex = process.env.NIGHT_SHIFT_FORGE_EMBED === "1";
   const index = await forge.index({ commit: baseCommit, embed: embedOnIndex ? undefined : false });
   await runLog.append("smoke.forge", { summary: `forge index generation ${index.generation}`, commit: index.commit, files: index.files, symbols: index.symbols, chunks: index.chunks, languages: Object.keys(index.atlas.languages).length, embeddedModel: index.embeddedModel, embeddedChunks: forge.store.stats()?.embeddedChunks ?? 0 });
-  const evolution = createBrokeredEvolution({
+  const { result, merge } = await runArenaCycle({
     broker,
-    provider: createGatewayProvider(),
-    cwd: process.cwd(),
-    routes,
-    onDispatch: async (d) => { await runLog.append(d.outcome === "attempt" ? "route.dispatch" : `route.dispatch_${d.outcome}`, d as unknown as Record<string, unknown>); },
-  });
-  const result = await runEvolutionMission({
-    mission: { kind: "evolution", goal: "Improve run-log evidence quality in src/evidence/run-log.ts and src/reporting/run-report.ts without changing public APIs", baseCommit },
-    memory: { recall: async () => [] },
-    plan: async () => [],
-    evaluate: async () => ({ gates: [{ name: "tests", state: "unknown" }, { name: "sonar", state: "unknown" }, { name: "review", state: "unknown" }], changedPaths: [], scores: { maintainability: 0, simplicity: 0, impact: 0 } }),
-    maxCandidates: 4,
-    intelligence,
-    forge,
-    repoRoot: process.cwd(),
-    checkpointDir: process.env.NIGHT_SHIFT_CHECKPOINT_DIR,
     runLog,
-    native: evolution,
-    settle: () => broker.drain(30_000),
+    cycle: 1,
+    goal: "Improve run-log evidence quality in src/evidence/run-log.ts and src/reporting/run-report.ts without changing public APIs",
+    baseCommit,
+    forge,
+    intelligence,
+    checkpointDir: process.env.NIGHT_SHIFT_CHECKPOINT_DIR,
+    maxSonarCandidates: 2,
   });
   outcome = result.tournament.status;
   await runLog.append("forge.retrieval.usage", { ...retrieval.counters() });
   forge.close();
-  await runLog.append("smoke.complete", { summary: "tournament " + outcome + ", winner " + String(result.tournament.winnerId), proposals: result.evolution?.proposals.length, critiques: result.evolution?.critiques.length });
+  await runLog.append("smoke.complete", {
+    summary: "tournament " + outcome + ", winner " + String(result.tournament.winnerId) + ", merge " + (merge.merged ? "merged " + String(merge.mergeCommit) : "not merged: " + merge.reason),
+    proposals: result.evolution?.proposals.length,
+    critiques: result.evolution?.critiques.length,
+    variants: result.evolution?.synthesis.variants.length,
+    winner: result.tournament.winnerId,
+    merge,
+  });
 } catch (error) {
   outcome = "failed";
   await runLog.append("smoke.failed", { summary: String(error).slice(0, 500) });

@@ -184,19 +184,19 @@ Classification after the merge:
 | Capability | Implemented | Tested | Demonstrated |
 | --- | --- | --- | --- |
 | Omega proposals → critiques → 4 synthesis variants | Yes | Yes (234/242 on branches; 259 on main) | Supervised live smoke 2026-12-22T14:06Z: 5 proposals, 20 critiques, 4 variants, 346,823 tokens / $6.91 accounted, log VALID (95 events), broker drained to 0 |
-| Tournament selects a winner on real gates | Yes | Yes (offline) | **No** — the smoke evaluator supplies `unknown` gates, so the live tournament correctly ends `blocked` |
+| Tournament selects a winner on real gates | Yes — candidate arena wires implementation → isolated worktree → typecheck+tests → diff review → candidate-bound Sonar via draft PR → merge decision (`runs/arena-cycle.ts`) | Yes (offline: `tests/candidate-arena.test.ts`, `tests/candidate-rounds.test.ts`) | **Not yet** — the live 2026-12-22 smoke and the running six-hour run on `9ed1943` used the stub evaluator that supplied `unknown` gates; live arena smoke pending |
 | Tirion per-call metering | Loopback brokered proxy (default path for `runTirion` with a broker; sandboxed executor too) | Yes — real `tirion 0.5.0.983` subprocess against a loopback upstream, 1 request / 47 tokens, agrees with Tirion's own 42/5 report | **No** live-provider demonstration; `TIRION_PER_CALL_METERING === false`, unattended Tirion disabled |
 | Spending boundary | Byte upper-bound reservation, output cap clamp, zero/missing usage charges reservation, kill switch before reservation, `onSettle` reconciliation records | Adversarial tests | Not a vendor-invoice guarantee; provider-account spend caps remain operator-configured |
 | Crash recovery | Transactional checkpoints for crew workflow and evolution stages; broker TTL reaping | Fault-injection tests (kill mid-critique/synthesis, corrupt checkpoint fallback, SIGKILL pull-the-plug) | Offline only; no live interruption/restart run yet |
-| Candidate arena (Tirion + tests + candidate-bound Sonar) | Yes | Offline tests | Not run live end to end |
+| Candidate arena (Tirion + tests + candidate-bound Sonar) | Yes — `src/lab/candidate-arena.ts`, `src/verification/winner-merge.ts`, `src/verification/github-pr.ts`; implementation stage in `src/lab/candidate-implementer.ts`; runners use it via `runs/arena-cycle.ts` | Offline tests (`tests/candidate-arena.test.ts`, `tests/candidate-rounds.test.ts`) cover patch apply, isolated worktree, real checks, diff review, PR/Sonar polling, merge refusal and merge | **No live arena smoke yet** — the live six-hour run on `9ed1943` predates this wiring; a supervised arena smoke (`runs/arena-smoke.ts`) is the next required step |
 
 ### Current blockers (in order)
 
-1. **Live end-to-end mission with real gates** — needs a supervised live
-   run with an evaluator that runs real tests and candidate-bound SonarQube
-   verification (smoke cannot select a winner by design). Requires Jacob's
-   explicit go-ahead and a raised budget (the 200k token / $5 `.env` default
-   is exceeded by one full run; `runs/SIX-HOUR-LAUNCH.md` shows the pattern).
+1. **Live arena smoke** — the real gate wiring is merged but the live run on
+   `9ed1943` predates it. Needs a supervised `runs/arena-smoke.ts` run to
+   demonstrate candidate implementation, isolated tests, candidate-bound
+   Sonar verification and (if all gates are green) a winner merge through
+   its PR, or a blocked verdict with a real gate reason.
 2. **Live-provider Tirion per-call metering** — loopback path verified;
    one supervised live Tirion run through the proxy is required before
    `TIRION_PER_CALL_METERING` can flip and before any unattended Tirion.

@@ -7,8 +7,9 @@ import { createLocalOpenAIProvider, type LocalCallMetric } from "../routing/loca
 import { OMEGA_ROLE_BRIEFS, PEER_REVIEW_BRIEF, SYNTHESIS_BRIEF, CRITIC_RUBRICS, CRITIQUE_JSON_CONTRACT } from "./evolution-roles.ts";
 import type { CritiqueFinding, FindingType } from "./critique-evidence.ts";
 import { formatSynthesisEvidence, type SynthesisEvidenceSummary } from "./findings.ts";
-import type { OmegaRole, OmegaProposal, PeerCritique, SynthesisOutput } from "./evolution-rounds.ts";
+import type { OmegaRole, OmegaProposal, PeerCritique, SynthesisOutput, SynthesisVariant } from "./evolution-rounds.ts";
 import { OMEGA_ROLES } from "./evolution-rounds.ts";
+import { parseImplementation, IMPLEMENT_BRIEF, type ImplementationDraft } from "./candidate-implementer.ts";
 
 export interface BrokeredEvolution {
   propose: (role: OmegaRole, context: string) => Promise<Omit<OmegaProposal, "id" | "role">>;
@@ -24,6 +25,8 @@ export interface BrokeredEvolution {
     context: string,
     summary?: SynthesisEvidenceSummary,
   ) => Promise<SynthesisOutput>;
+  /** Convert a synthesis variant into a unified diff (one model call, strict parse). */
+  implement: (prompt: string, variant: SynthesisVariant) => Promise<ImplementationDraft>;
 }
 
 const FINDING_TYPES = new Set<FindingType>(["design", "performance", "reliability", "simplicity", "security", "other"]);
@@ -177,7 +180,7 @@ function parseSynthesis(raw: unknown, originals: OmegaProposal[]): SynthesisOutp
  * Output is parsed strictly and never trusted without validation.
  */
 export interface RouteDecision {
-  stage: RouteStage;
+  stage: DispatchStage;
   backend: RouteBackend;
   model: string;
   account: string;
@@ -186,7 +189,7 @@ export interface RouteDecision {
 
 export interface RouteDispatch {
   seq: number;
-  stage: RouteStage;
+  stage: DispatchStage;
   /** Omega agent id that requested the call (per-role cap attribution). */
   agentId: string;
   backend: RouteDecision["backend"];
@@ -206,24 +209,28 @@ export interface RouteDispatch {
  * dispatch — a capped call never reaches the broker or the provider —
  * and every cap refusal is emitted through onDispatch as an error event.
  */
+/** Stages that dispatch through a provider: routed stages plus the implementation stage. */
+export type DispatchStage = RouteStage | "implement";
+
 export interface DispatchCaps {
   /** Max provider dispatches per (stage, agent) pair. */
-  perRole?: Partial<Record<RouteStage, number>>;
+  perRole?: Partial<Record<DispatchStage, number>>;
   /** Max provider dispatches per stage across all roles. */
-  perStage?: Partial<Record<RouteStage, number>>;
+  perStage?: Partial<Record<DispatchStage, number>>;
 }
 
-export const DEFAULT_DISPATCH_CAPS: Required<{ [K in keyof DispatchCaps]: Record<RouteStage, number> }> = {
+export const DEFAULT_DISPATCH_CAPS: Required<{ perRole: Record<DispatchStage, number>; perStage: Record<DispatchStage, number> }> = {
   // proposal: initial + repair, across the rounds-level retry (2x2).
   // critique: one critic reviews up to 4 proposals, 2 dispatches each.
   // synthesis: initial + repair, each may consume an Omega continuation
   // turn (proven live 2026-12-22: the repair run attempted a 3rd dispatch
   // and the 2-cap killed synthesis after critique completed 20/20).
-  perRole: { proposal: 4, critique: 8, synthesis: 4 },
+  // implement: 4 variants x (initial + repair) = 8 total; one repair per variant.
+  perRole: { proposal: 4, critique: 8, synthesis: 4, implement: 2 },
   // proposal: 5 roles x per-role cap. critique: 5 active x 4 critics
   // = 20 initial calls plus headroom for up to 8 repairs, so one
   // repaired critique cannot starve a later critic of its first call.
-  perStage: { proposal: 20, critique: 28, synthesis: 4 },
+  perStage: { proposal: 20, critique: 28, synthesis: 4, implement: 8 },
 };
 
 /**
@@ -351,10 +358,10 @@ export function createBrokeredEvolution(options: {
     }
   }
   let dispatchSeq = 0;
-  const stageDispatches = new Map<RouteStage, number>();
+  const stageDispatches = new Map<DispatchStage, number>();
   const roleDispatches = new Map<string, number>();
-  const instrument = (stage: RouteStage, raw: ModelProvider): ModelProvider => {
-    const route = routes[stage];
+  const instrument = (stage: DispatchStage, routeStage: RouteStage, raw: ModelProvider): ModelProvider => {
+    const route = routes[routeStage];
     return {
       ...raw,
       supports: raw.supports,
@@ -417,19 +424,40 @@ export function createBrokeredEvolution(options: {
     // The reverse order charged a full 50,842-token reservation for a
     // cap-refused synthesis call that never reached the provider
     // (live 2026-12-22).
-    return instrument(stage, brokeredProvider(raw, broker, `evolution-${stage}`, { maxOutputTokens: route.maxOutputTokens, pricing }));
+    return instrument(stage, stage, brokeredProvider(raw, broker, `evolution-${stage}`, { maxOutputTokens: route.maxOutputTokens, pricing }));
   };
   const proposalProvider = stageProvider("proposal");
   const critiqueProvider = stageProvider("critique");
   const synthProvider = stageProvider("synthesis");
+  // The implementation stage reuses the synthesis route's backend/model (no
+  // separate route entry yet) with its own dispatch bookkeeping and cap.
+  const implementProvider = (() => {
+    const route = routes.synthesis;
+    const pricing = pricingFor("synthesis");
+    let raw: ModelProvider;
+    if (route.backend === "litellm") {
+      raw = createLiteLLMProvider({ baseUrl: options.litellmBaseUrl ?? process.env.LITELLM_BASE_URL ?? "http://127.0.0.1:4000", route });
+    } else if (route.backend === "local") {
+      raw = createLocalOpenAIProvider({
+        route,
+        fetch: options.localFetch,
+        onCall: async (metric) => { await options.onLocalCall?.({ ...metric, stage: "synthesis" }); },
+        ...(options.localResponseFormat ? { responseFormat: options.localResponseFormat } : {}),
+      });
+    } else {
+      raw = provider;
+    }
+    options.onRouteDecision?.({ stage: "implement", backend: route.backend, model: route.model, account: route.account, maxOutputTokens: route.maxOutputTokens });
+    return instrument("implement", "synthesis", brokeredProvider(raw, broker, "evolution-implement", { maxOutputTokens: route.maxOutputTokens, pricing }));
+  })();
 
   const runAgent = options.runAgent ?? (() => {
-    const mk = (stage: "proposal" | "critique" | "synthesis", id: string, instructions: string) =>
+    const mk = (stage: "proposal" | "critique" | "synthesis" | "implement", id: string, instructions: string) =>
       agent({
         id: `${stage}-${id}`,
         name: `${stage}-${id}`,
         instructions,
-        model: { proposal: proposalProvider, critique: critiqueProvider, synthesis: synthProvider }[stage].id,
+        model: { proposal: proposalProvider, critique: critiqueProvider, synthesis: synthProvider, implement: implementProvider }[stage].id,
         tools: [],
         handoffs: [],
         // Bound reasoning burn; the JSON answer is short and the context
@@ -444,6 +472,9 @@ export function createBrokeredEvolution(options: {
       mk("critique", ids[role], `${PEER_REVIEW_BRIEF} Respond with ONLY a JSON object, no prose.`),
     );
     const synthAgents = [mk("synthesis", "synth", `${SYNTHESIS_BRIEF} Respond with ONLY a JSON object, no prose.`)];
+    const implementAgents = ["standalone", "synthesized", "minimal-risk", "high-impact"].map((kind) =>
+      mk("implement", kind, `${IMPLEMENT_BRIEF} Respond with ONLY a JSON object, no prose.`),
+    );
     // Bounded turns and no transport retries: these agents answer one JSON
     // object and have no tools. Omega's defaults (8 turns, retrying model
     // calls) let a single role loop dispatches unbounded; the dispatch
@@ -461,6 +492,7 @@ export function createBrokeredEvolution(options: {
       proposal: createOmega({ agents: proposalAgents, providers: [proposalProvider], defaultAgent: `proposal-${ids.architect}`, ...bounded }),
       critique: createOmega({ agents: critiqueAgents, providers: [critiqueProvider], defaultAgent: `critique-${ids.architect}`, ...bounded }),
       synthesis: createOmega({ agents: synthAgents, providers: [synthProvider], defaultAgent: "synthesis-synth", ...bounded }),
+      implement: createOmega({ agents: implementAgents, providers: [implementProvider], defaultAgent: "implement-standalone", ...bounded }),
     };
     return async (role: string, input: string, signal?: AbortSignal): Promise<string> => {
       const [stage, rest] = role.split(":", 2);
@@ -540,6 +572,23 @@ export function createBrokeredEvolution(options: {
           // the repair symptom and the root cause is undiagnosable.
           throw new Error(`synthesis failed: first attempt: ${(error as Error).message}; repair: ${(repairError as Error).message}`);
         }
+      }
+    },
+    implement: async (prompt, variant) => {
+      // One model call; the caller (evolution rounds) owns the single repair
+      // attempt so a JSON parse failure and an unapplicable diff share one
+      // bounded loop and one dispatch cap.
+      const key = `implement:${variant.kind}`;
+      let text: string;
+      try {
+        text = await runAgent(key, prompt);
+      } catch (error) {
+        throw fatal(error);
+      }
+      try {
+        return parseImplementation(EXTRACTORS.object(text));
+      } catch (error) {
+        throw new Error(`implementation invalid: ${(error as Error).message}`);
       }
     },
   };

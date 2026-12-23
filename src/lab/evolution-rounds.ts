@@ -8,6 +8,9 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { runTournament, type CandidateEvaluation, type LabCandidate, type LabResult } from "./tournament.ts";
+import { buildImplementPrompt, type ImplementationDraft } from "./candidate-implementer.ts";
+import { previewPatch } from "./worktree.ts";
+import { sha256 } from "./candidate-attestation.ts";
 import { TransactionalCheckpointStore } from "../persistence/transactional.ts";
 import { runBoundedPool, type ScheduledJob } from "./critique-scheduler.ts";
 import {
@@ -122,6 +125,14 @@ export interface EvolutionRoundsDeps {
   propose: (role: OmegaRole, context: string) => Promise<Omit<OmegaProposal, "id" | "role">>;
   critique: (critic: OmegaRole, proposal: OmegaProposal, context: string, options?: { signal?: AbortSignal }) => Promise<Omit<PeerCritique, "proposalId" | "criticRole">>;
   synthesize: (proposals: OmegaProposal[], critiques: PeerCritique[], context: string, summary?: SynthesisEvidenceSummary) => Promise<SynthesisOutput>;
+  /**
+   * Implementation stage: converts an accepted variant into a unified diff.
+   * When supplied, candidates carry a real patch (dry-run verified against the
+   * base commit) instead of a description-only declaration.
+   */
+  implement?: (prompt: string, variant: SynthesisVariant) => Promise<ImplementationDraft>;
+  /** Base-commit source context for the implementation prompt. */
+  implementContextFor?: (variant: SynthesisVariant, proposals: OmegaProposal[]) => Promise<string>;
   evaluate: (candidate: LabCandidate) => Promise<CandidateEvaluation>;
   maxCandidates?: number;
   /**
@@ -134,6 +145,15 @@ export interface EvolutionRoundsDeps {
   onEvent?: (type: string, data: Record<string, unknown>) => void | Promise<void>;
 }
 
+/** Durable progress for one implementation attempt (per variant kind). */
+export interface ImplementationCheckpoint {
+  kind: string;
+  changedPaths: string[];
+  summary: string;
+  patch?: string;
+  error?: string;
+}
+
 /** Durable progress for one evolution run. Never trusted without validation on resume. */
 export interface EvolutionCheckpointState {
   version: 1;
@@ -142,6 +162,8 @@ export interface EvolutionCheckpointState {
   roleFailures: string[];
   critiques: PeerCritique[];
   synthesis?: SynthesisOutput;
+  /** Verified implementation patches per variant kind; reused only with the same synthesis. */
+  implementations?: ImplementationCheckpoint[];
 }
 
 export interface EvolutionRoundsResult {
@@ -272,12 +294,17 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
       state.roleFailures = [...prior.roleFailures];
       state.critiques = [...prior.critiques];
       state.synthesis = prior.synthesis;
+      state.implementations = Array.isArray(prior.implementations)
+        ? prior.implementations.filter((entry): entry is ImplementationCheckpoint =>
+          Boolean(entry) && typeof entry.kind === "string" && Array.isArray(entry.changedPaths))
+        : undefined;
       await emit("evolution.resume", {
         source: loaded.checkpoint.step,
         proposals: state.proposals.map((p) => p.id),
         roleFailures: state.roleFailures,
         critiques: state.critiques.map((c) => `${c.proposalId}:${c.criticRole}`),
         hasSynthesis: Boolean(state.synthesis),
+        implementations: (state.implementations ?? []).map((entry) => entry.kind),
       });
     } else if (loaded) {
       await emit("evolution.checkpoint_ignored", { reason: "checkpoint does not belong to this mission", step: loaded.checkpoint.step });
@@ -673,13 +700,82 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
   }
 
   // Round 4 — candidates from synthesis compete; measurement decides; gates are absolute.
-  const candidates: LabCandidate[] = synthesis.variants.map((variant, i) => ({
-    id: `candidate-${variant.kind}-${i + 1}`,
-    description: `${variant.kind}: ${variant.description}`,
-    changedPaths: [...new Set(
-      variant.parentProposalIds.flatMap((id) => proposals.find((p) => p.id === id)?.changes.map((c) => c.path) ?? []),
-    )],
-  }));
+  const declaredPaths = (variant: SynthesisVariant): string[] => [...new Set(
+    variant.parentProposalIds.flatMap((id) => proposals.find((p) => p.id === id)?.changes.map((c) => c.path) ?? []),
+  )];
+  const candidates: LabCandidate[] = [];
+  if (!deps.implement) {
+    for (const [i, variant] of synthesis.variants.entries()) {
+      candidates.push({
+        id: `candidate-${variant.kind}-${i + 1}`,
+        description: `${variant.kind}: ${variant.description}`,
+        changedPaths: declaredPaths(variant),
+      });
+    }
+  } else {
+    // Implementation stage: each variant becomes a real unified diff that is
+    // dry-run verified against the base commit before it can be a candidate.
+    // Prior implementations are reused only when the synthesis itself was
+    // reused on resume (same originals, same base commit).
+    const priorImplementations = new Map<string, ImplementationCheckpoint>();
+    if (reused) {
+      for (const entry of state.implementations ?? []) priorImplementations.set(entry.kind, entry);
+    }
+    const implementations: ImplementationCheckpoint[] = [];
+    for (const [i, variant] of synthesis.variants.entries()) {
+      const id = `candidate-${variant.kind}-${i + 1}`;
+      const description = `${variant.kind}: ${variant.description}`;
+      const cached = priorImplementations.get(variant.kind);
+      if (cached && (cached.patch || cached.error)) {
+        implementations.push(cached);
+        if (cached.patch) candidates.push({ id, description, changedPaths: cached.changedPaths, patch: cached.patch });
+        else candidates.push({ id, description, changedPaths: [], implementationError: cached.error ?? "implementation failed" });
+        await emit("evolution.implementation_reused", { id, kind: variant.kind, changedPaths: cached.changedPaths });
+        continue;
+      }
+      const implContext = deps.implementContextFor ? await deps.implementContextFor(variant, active) : context;
+      let patch: string | undefined;
+      let changedPaths: string[] = [];
+      let summary = "";
+      let failure: string | undefined;
+      for (let attempt = 1; attempt <= 2 && !patch; attempt += 1) {
+        try {
+          const prompt = buildImplementPrompt({ mission, variant, proposals: active, sourceContext: implContext, repair: attempt > 1 ? failure : undefined });
+          const draft = await deps.implement(prompt, variant);
+          const preview = await previewPatch({ repo: repoRoot, baseCommit: mission.baseCommit, patch: draft.patch });
+          if (preview.ok) {
+            patch = draft.patch;
+            changedPaths = preview.changedPaths;
+            summary = draft.summary;
+          } else {
+            failure = `patch does not apply: ${preview.reason}`;
+          }
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          const fatal = FATAL_ERROR_RE.test(message) || (typeof error === "object" && error !== null && (error as { fatal?: boolean }).fatal === true);
+          if (fatal) throw error instanceof Error ? error : new Error(message);
+          failure = message;
+        }
+        await emit("evolution.implement_attempt", {
+          id, kind: variant.kind, attempt, ok: Boolean(patch),
+          ...(patch ? {} : { error: (failure ?? "no patch").slice(0, 300) }),
+        });
+      }
+      if (patch) {
+        candidates.push({ id, description, changedPaths, patch });
+        implementations.push({ kind: variant.kind, changedPaths, summary, patch });
+        await emit("evolution.implemented", { id, kind: variant.kind, changedPaths, diffSha256: sha256(patch), summary: summary.slice(0, 200) });
+      } else {
+        const reason = failure ?? "no applicable patch produced";
+        candidates.push({ id, description, changedPaths: [], implementationError: reason });
+        implementations.push({ kind: variant.kind, changedPaths: [], summary: "", error: reason });
+        await emit("evolution.implement_failed", { id, kind: variant.kind, reason: reason.slice(0, 300) });
+      }
+      state.implementations = implementations;
+      await persist(`implementation-${variant.kind}`);
+    }
+    state.implementations = implementations;
+  }
   const tournament = await runTournament({
     mission,
     candidates,

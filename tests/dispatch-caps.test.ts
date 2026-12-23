@@ -151,14 +151,18 @@ test("intelligence wiring adds symbol context for goal symbols", async () => {
   assert.match(seen, /export function verifyRunLog/);
 });
 
-test("shipped runners wire goal context, intelligence, and dispatch evidence", async () => {
-  for (const runner of ["runs/smoke-runner.ts", "runs/six-hour-runner.ts"]) {
+test("shipped runners wire goal context, intelligence, the real arena cycle, and dispatch evidence", async () => {
+  for (const runner of ["runs/smoke-runner.ts", "runs/six-hour-runner.ts", "runs/arena-smoke.ts"]) {
     const source = await readFile(new URL(`../${runner}`, import.meta.url), "utf8");
     assert.match(source, /buildCodeIntelligence/, `${runner} must build code intelligence`);
     assert.match(source, /intelligence,/, `${runner} must pass intelligence to the mission`);
-    assert.match(source, /repoRoot: process\.cwd\(\)/, `${runner} must pass repoRoot`);
-    assert.match(source, /onDispatch/, `${runner} must record dispatch evidence`);
+    assert.match(source, /runArenaCycle/, `${runner} must run the real candidate arena cycle`);
   }
+  const cycle = await readFile(new URL("../runs/arena-cycle.ts", import.meta.url), "utf8");
+  assert.match(cycle, /const repoRoot = process\.cwd\(\)/, "arena cycle must bind repoRoot to the working tree");
+  assert.match(cycle, /onDispatch/, "arena cycle must record dispatch evidence");
+  assert.match(cycle, /createLiveCandidateArena/, "arena cycle must use the real candidate arena");
+  assert.match(cycle, /attemptWinnerMerge/, "arena cycle must decide the winner merge");
 });
 
 test("roles are never offered ask_agent delegation tools", async () => {

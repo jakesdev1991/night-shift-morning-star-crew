@@ -1,27 +1,26 @@
 /**
  * Six-hour unattended run — DO NOT LAUNCH WITHOUT JACOB'S EXPLICIT GO-AHEAD.
  *
- * Honest scope: this exercises the native Omega evolution loop against the
- * live provider. Candidates are NOT implemented (Tirion stays out of scope),
- * so the evaluation gates report `unknown` and no candidate can be promoted.
- * The run proves: unattended operation, brokered spend, hash-chained
- * evidence, settlement of all provider calls, and failure accounting.
- * It does NOT prove autonomous implementation.
+ * Each cycle runs the native Omega evolution loop against the live provider
+ * and then the real candidate arena: every synthesis variant is implemented
+ * as a unified diff, applied in an isolated worktree, checked with the real
+ * typecheck+test suite, reviewed deterministically, and (for the top
+ * test-passing variants, capped per cycle) pushed to a draft PR so
+ * SonarCloud analyzes exactly the candidate commit. The tournament selects a
+ * winner only on those real gates; a green winner merges through its PR.
+ * A gate that cannot run is recorded as a failure with the real reason.
  */
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { SafetyBroker } from "../src/safety/broker.ts";
-import { createGatewayProvider } from "../src/crew/omega.ts";
-import { createBrokeredEvolution } from "../src/lab/brokered-evolution.ts";
-import { runEvolutionMission } from "../src/lab/mission.ts";
 import { RunLog, verifyRunLog } from "../src/evidence/run-log.ts";
 import { morningReportFromRunLog } from "../src/reporting/run-report.ts";
 import { buildCodeIntelligence } from "../src/intelligence/index-manager.ts";
 import { Forge } from "../src/forge/forge.ts";
 import { createForgeRetrieval, describeForgeRetrieval } from "../src/forge/retrieval-wiring.ts";
-import { loadRoutes } from "../src/routing/model-routing.ts";
+import { runArenaCycle } from "./arena-cycle.ts";
 
 const sh = promisify(execFile);
 
@@ -112,50 +111,32 @@ while (Date.now() < deadline) {
   }
   await runLog.append("cycle.start", { summary: `cycle ${cycle}`, cycle, baseCommit });
   try {
-    const memory = { recall: async () => localRecall() };
-    const evolution = createBrokeredEvolution({
+    const { result, merge } = await runArenaCycle({
       broker,
-      provider: createGatewayProvider(),
-      cwd: process.cwd(),
-      routes: loadRoutes(),
-      onDispatch: async (d) => { await runLog.append(d.outcome === "attempt" ? "route.dispatch" : `route.dispatch_${d.outcome}`, d as unknown as Record<string, unknown>); },
-    });
-    const result = await runEvolutionMission({
-      mission: {
-        kind: "evolution",
-        // Concrete file paths: mission.goalFiles() extracts them to seed the
-        // shared context. The 2-hour run showed a directory-only goal left
-        // propose roles without target file contents (1/5 proposals, declines).
-        goal: `Improve evidence quality and reliability in src/evidence/run-log.ts, src/evidence/capsule.ts, and src/reporting/run-report.ts without changing public APIs (cycle ${cycle})`,
-        baseCommit,
-      },
-      memory,
-      // Honest stub: candidates are not implemented (no Tirion), so gates
-      // report unknown and no candidate can be promoted. Deliberate:
-      // an unknown gate fails closed, never silently passes.
-      evaluate: async () => ({
-        gates: [
-          { name: "tests", state: "unknown" as const, evidence: "candidate evaluation not wired (no Tirion); gate fails closed" },
-          { name: "sonar", state: "unknown" as const, evidence: "candidate evaluation not wired (no Tirion); gate fails closed" },
-          { name: "review", state: "unknown" as const, evidence: "candidate evaluation not wired (no Tirion); gate fails closed" },
-        ],
-        changedPaths: [],
-        scores: { maintainability: 0, simplicity: 0, impact: 0 },
-      }),
-      plan: async () => { throw new Error("planner path is not used in native mode"); },
-      maxCandidates: 4,
-      intelligence,
+      runLog,
+      cycle,
+      // Concrete file paths: mission.goalFiles() extracts them to seed the
+      // shared context. The 2-hour run showed a directory-only goal left
+      // propose roles without target file contents (1/5 proposals, declines).
+      goal: `Improve evidence quality and reliability in src/evidence/run-log.ts, src/evidence/capsule.ts, and src/reporting/run-report.ts without changing public APIs (cycle ${cycle})`,
+      baseCommit,
       forge,
-      repoRoot: process.cwd(),
+      intelligence,
       checkpointDir: process.env.NIGHT_SHIFT_CHECKPOINT_DIR
         ? join(process.env.NIGHT_SHIFT_CHECKPOINT_DIR, `cycle-${cycle}`)
         : undefined,
-      runLog,
-      native: evolution,
-      settle: () => broker.drain(30_000),
+      recall: localRecall,
+      maxSonarCandidates: 2,
     });
     consecutiveFailures = 0;
-    await runLog.append("cycle.complete", { summary: `cycle ${cycle} tournament ${result.tournament.status}`, cycle, broker: broker.status() });
+    await runLog.append("cycle.complete", {
+      summary: `cycle ${cycle} tournament ${result.tournament.status}, winner ${String(result.tournament.winnerId)}, merge ${merge.merged ? "merged " + String(merge.mergeCommit) : "not merged: " + merge.reason} (${merge.reason})`.slice(0, 400),
+      cycle,
+      tournament: result.tournament.status,
+      winner: result.tournament.winnerId,
+      merge,
+      broker: broker.status(),
+    });
   } catch (error) {
     consecutiveFailures += 1;
     await runLog.append("cycle.failed", { summary: `cycle ${cycle}: ${String(error).slice(0, 400)}`, cycle, broker: broker.status(), consecutiveFailures });
