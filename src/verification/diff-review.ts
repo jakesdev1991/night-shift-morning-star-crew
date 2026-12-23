@@ -33,7 +33,7 @@ const SECRET_PATTERNS: Array<{ name: string; re: RegExp }> = [
   { name: "assigned-secret", re: /\b(?:api[_-]?key|secret|password|access[_-]?token|auth[_-]?token)\s*[:=]\s*["'][A-Za-z0-9_./+-]{16,}["']/i },
 ];
 
-const SENSITIVE_PATH_RE = /(^|\/)(\.github|security|safety|auth|migrations?)(\/|$)|(^|\/)(package(-lock)?\.json|pnpm-lock\.yaml|yarn\.lock|dockerfile|\.env.*)$/;
+const SENSITIVE_PATH_RE = /(?:(?:^|\/)(?:\.github|security|safety|auth|migrations?)(?:\/|$))|(?:(?:^|\/)(?:package(?:-lock)?\.json|pnpm-lock\.yaml|yarn\.lock|dockerfile|\.env.*)$)/;
 
 /** Repo-relative, bounded, non-sensitive path check used for the scope bound. */
 export function boundedScopePaths(paths: string[], maxFiles = 20): { bounded: boolean; reasons: string[] } {
