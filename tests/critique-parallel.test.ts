@@ -288,3 +288,39 @@ test("mission: critique lane configuration is logged and forwarded", async () =>
   assert.equal(lane!.data.timeoutMs, 15000);
   assert.equal(lane!.data.contextMode, "caller-provided");
 });
+
+test("mission: critique timeout defaults to 300s and honors NIGHT_SHIFT_CRITIQUE_TIMEOUT_MS", async () => {
+  const laneTimeout = async (): Promise<unknown> => {
+    const logPath = join(await mkdtemp(join(tmpdir(), "crit-timeout-log-")), "run.jsonl");
+    const log = new RunLog(logPath, "timeout-run");
+    await runEvolutionMission({
+      mission: { kind: "evolution", goal: "harden evidence in src/b.ts", baseCommit: "abc123" },
+      memory: { recall: async () => [] },
+      plan: async () => [],
+      evaluate: async () => passingEval,
+      maxCandidates: 4,
+      repoRoot: fixtureRoot,
+      runLog: log,
+      contextFor: async () => "CTX",
+      native: {
+        propose: async () => ({ summary: "p", changes: [{ path: citation, description: "c" }], risks: [], evidenceRefs: [citation] }),
+        critique: async () => ({ weaknesses: ["w"], missingConsiderations: [], citations: [citation], verdict: "challenge" as const }),
+        synthesize: async (proposals: Array<{ id: string }>) => ({ variants: fourVariants(proposals), originals: proposals as never }),
+      },
+    });
+    const lines = (await readFile(logPath, "utf8")).trim().split("\n").map((l) => JSON.parse(l) as { type: string; data: Record<string, unknown> });
+    const lane = lines.find((l) => l.type === "mission.critique.lane");
+    assert.ok(lane, "mission.critique.lane event recorded");
+    return lane!.data.timeoutMs;
+  };
+  const prior = process.env.NIGHT_SHIFT_CRITIQUE_TIMEOUT_MS;
+  try {
+    delete process.env.NIGHT_SHIFT_CRITIQUE_TIMEOUT_MS;
+    assert.equal(await laneTimeout(), 300_000, "provider first-byte timeout is 240s; job timer must outlast it");
+    process.env.NIGHT_SHIFT_CRITIQUE_TIMEOUT_MS = "12345";
+    assert.equal(await laneTimeout(), 12345);
+  } finally {
+    if (prior === undefined) delete process.env.NIGHT_SHIFT_CRITIQUE_TIMEOUT_MS;
+    else process.env.NIGHT_SHIFT_CRITIQUE_TIMEOUT_MS = prior;
+  }
+});
