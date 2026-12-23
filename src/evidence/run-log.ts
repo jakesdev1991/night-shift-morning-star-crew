@@ -48,16 +48,34 @@ export class RunLog {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
     if (raw !== null && raw.trim()) {
-      const verification = await verifyRunLog(this.path);
-      if (!verification.valid) {
-        throw new Error(`run log failed integrity check; refusing to append: ${verification.errors.join("; ")}`);
-      }
-      for (const line of raw.split("\n")) {
+      const errors: string[] = [];
+      let prev = GENESIS;
+      let seq = 0;
+      let lastHash = GENESIS;
+      let lastSeq = 0;
+      for (const [index, line] of raw.split("\n").entries()) {
         if (!line.trim()) continue;
-        const event = JSON.parse(line) as RunEvent;
-        this.tail = event.hash;
-        this.seq = event.seq;
+        let event: RunEvent;
+        try {
+          event = JSON.parse(line) as RunEvent;
+        } catch {
+          errors.push(`line ${index + 1}: unparseable JSON`);
+          continue;
+        }
+        if (event.seq !== seq + 1) errors.push(`line ${index + 1}: seq ${event.seq}, expected ${seq + 1}`);
+        if (event.prevHash !== prev) errors.push(`line ${index + 1}: prevHash mismatch`);
+        const { hash, ...base } = event;
+        if (hashEvent(base) !== hash) errors.push(`line ${index + 1}: hash mismatch`);
+        prev = event.hash;
+        seq = event.seq;
+        lastHash = event.hash;
+        lastSeq = event.seq;
       }
+      if (errors.length > 0) {
+        throw new Error(`run log failed integrity check; refusing to append: ${errors.join("; ")}`);
+      }
+      this.tail = lastHash;
+      this.seq = lastSeq;
     }
     this.loaded = true;
   }
