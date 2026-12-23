@@ -750,9 +750,11 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
       let summary = "";
       let failure: string | undefined;
       let failureExcerpt: string | undefined;
+      let failureCategory: string | undefined;
       let refused = false;
+      let noRetry = false;
       let promptChars = 0;
-      for (let attempt = 1; attempt <= 2 && !patch && !refused; attempt += 1) {
+      for (let attempt = 1; attempt <= 2 && !patch && !refused && !noRetry; attempt += 1) {
         try {
           const prompt = buildImplementPrompt({
             mission,
@@ -769,14 +771,17 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
             // complete sources would just bill another call.
             refused = true;
             failure = `model declined to implement: ${draft.summary.trim() || "no reason given"}`;
+            failureCategory = "refusal";
           } else {
             const preview = await previewPatch({ repo: repoRoot, baseCommit: mission.baseCommit, patch: draft.patch });
             if (preview.ok) {
               patch = draft.patch;
               changedPaths = preview.changedPaths;
               summary = draft.summary;
+              failureCategory = undefined;
             } else {
               failure = `patch does not apply: ${preview.reason}`;
+              failureCategory = "invalid_patch";
               // The model's own diff is the offending output: show it back so
               // the repair can fix the exact context anchor.
               failureExcerpt = draft.patch;
@@ -785,16 +790,37 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           const fatal = FATAL_ERROR_RE.test(message) || (typeof error === "object" && error !== null && (error as { fatal?: boolean }).fatal === true);
-          if (fatal) throw error instanceof Error ? error : new Error(message);
+          if (fatal) {
+            await emit("evolution.implement_attempt", {
+              id, kind: variant.kind, attempt, ok: false, promptChars, contextChars: implContext.length,
+              error: message.slice(0, 300), errorCategory: "broker_hard_stop", retryable: false,
+            });
+            throw error instanceof Error ? error : new Error(message);
+          }
           failure = message;
           // Brokered implement calls attach the raw model output as
           // `excerpt`; carry it into the single repair prompt.
           const excerpt = typeof error === "object" && error !== null ? (error as { excerpt?: unknown }).excerpt : undefined;
           failureExcerpt = typeof excerpt === "string" && excerpt.trim() ? excerpt : undefined;
+          const category = typeof error === "object" && error !== null ? (error as { category?: unknown }).category : undefined;
+          failureCategory = typeof category === "string" && category
+            ? category
+            : /aborted due to timeout|timed?\s?out|idle limit|stream stalled|no first byte/i.test(message)
+              ? "timeout"
+              : "implementation_error";
+          const retryable = typeof error === "object" && error !== null ? (error as { retryable?: unknown }).retryable : undefined;
+          // Timeouts and refusals are terminal for this variant: retrying a
+          // stalled provider call just repeats the stall and bills again.
+          if (retryable === false || failureCategory === "timeout") noRetry = true;
         }
         await emit("evolution.implement_attempt", {
           id, kind: variant.kind, attempt, ok: Boolean(patch), promptChars, contextChars: implContext.length,
-          ...(patch ? {} : { error: (failure ?? "no patch").slice(0, 300), excerptChars: failureExcerpt?.length ?? 0 }),
+          ...(patch ? {} : {
+            error: (failure ?? "no patch").slice(0, 300),
+            excerptChars: failureExcerpt?.length ?? 0,
+            ...(failureCategory ? { errorCategory: failureCategory } : {}),
+            ...(noRetry ? { retryable: false } : {}),
+          }),
         });
       }
       if (patch) {

@@ -24,6 +24,8 @@ export const IMPLEMENT_BRIEF =
 export const IMPLEMENT_JSON_CONTRACT = [
   'Respond with ONLY a JSON object: {"patch": string, "summary": string}. Decide the minimal edit quickly; keep your reasoning brief.',
   '"patch" MUST be a unified diff (git diff format) that applies cleanly with `git apply` against the base commit sources above.',
+  "The diff MUST use exact context lines copied from the complete file above and correct unified hunk line numbers (@@ -start,count +start,count @@), with `--- a/<path>` and `+++ b/<path>` headers. Prefer one small hunk.",
+  "JSON escaping is strict: every newline inside the patch string MUST be written as \\n and every backslash as \\\\; raw newlines, unescaped quotes or other invalid escapes make the JSON unparseable.",
   "Keep the change minimal: at most 60 changed lines, exact context lines from the files above, no markdown fences, no explanation outside the JSON.",
   'If the variant cannot be implemented safely against the COMPLETE sources provided, reply {"patch": "", "summary": "the concrete reason"} instead of inventing code.',
 ].join("\n");
