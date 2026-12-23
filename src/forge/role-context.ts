@@ -103,8 +103,13 @@ interface PackCacheEntry {
 const errMsg = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 export function createForgeRoleContext(options: RoleContextOptions): RoleContextBuilder {
-  const scopedBudget = options.scopedBudgetChars ?? 9_000;
-  const expandedBudget = options.expandedBudgetChars ?? 24_000;
+  // Token-efficiency defaults: the scoped pack is attached to every critique
+  // (20 calls per mission) and every proposal. 7,000 chars keeps candidate
+  // source slices, deduplicated symbols, callers and role-biased retrieval,
+  // while cutting the pack that was previously filled mostly by duplicate
+  // symbol rows and excess retrieval.
+  const scopedBudget = options.scopedBudgetChars ?? 7_000;
+  const expandedBudget = options.expandedBudgetChars ?? 16_000;
   const maxEntries = options.maxCacheEntries ?? 64;
   const cache = new Map<string, PackCacheEntry>();
   const forge = options.forge;
@@ -237,9 +242,29 @@ export function createForgeRoleContext(options: RoleContextOptions): RoleContext
         const entryHeader = `### ${file} (lines ${slice.startLine}-${slice.endLine} of ${slice.totalLines}${slice.endLine < slice.totalLines ? ", truncated" : ""}, sha256=${slice.contentHash}, status=${status}${index ? `, generation=${index.generation}, commit=${index.commit}` : ""}${provDetail})`;
         let symbolsBlock = "";
         if (index) {
-          const symbols = forge.store.symbolsInFile(file, 80).slice(0, mode === "expanded" ? 30 : 18);
+          // The indexer emits duplicate rows for some symbols (for example a
+          // method plus the variable view of the same range) and the full
+          // parser/confidence suffix repeated on every row. Deduplicate and
+          // keep parser provenance only when extraction was heuristic or
+          // below full confidence, so the symbol budget buys more distinct
+          // symbols and fewer prompt tokens.
+          const cap = mode === "expanded" ? 30 : 18;
+          const seenSymbols = new Set<string>();
+          const symbols = [];
+          for (const symbol of forge.store.symbolsInFile(file, 80)) {
+            const key = `${symbol.kind}:${symbol.name}:${symbol.startLine}:${symbol.endLine}`;
+            if (seenSymbols.has(key)) continue;
+            seenSymbols.add(key);
+            symbols.push(symbol);
+            if (symbols.length >= cap) break;
+          }
           if (symbols.length) {
-            symbolsBlock = `SHARED INTERFACES / SYMBOLS (${file}):\n` + symbols.map((s) => `- ${s.kind} ${s.name} (L${s.startLine}-${s.endLine}, ${s.parser}, confidence=${s.parserConfidence})`).join("\n");
+            symbolsBlock = `SHARED INTERFACES / SYMBOLS (${file}):\n` + symbols.map((s) => {
+              const provenance = s.parser === "heuristic" || s.parserConfidence < 1
+                ? `, ${s.parser}, confidence=${s.parserConfidence}`
+                : "";
+              return `- ${s.kind} ${s.name} (L${s.startLine}-${s.endLine}${provenance})`;
+            }).join("\n");
           }
         }
         const candidateText = [entryHeader, slice.text, symbolsBlock].filter(Boolean).join("\n");

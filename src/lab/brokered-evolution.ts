@@ -226,6 +226,45 @@ export const DEFAULT_DISPATCH_CAPS: Required<{ [K in keyof DispatchCaps]: Record
   perStage: { proposal: 20, critique: 28, synthesis: 4 },
 };
 
+/**
+ * Compact critique projection for the synthesis prompt.
+ *
+ * The synthesis stage needs every critic's verdict, weaknesses, missing
+ * considerations, verified citations, confidence/speculation flags and each
+ * finding's description/type/citations/classification. It does NOT need the
+ * orchestrator's bookkeeping: finding hash ids, sourceCritic/source/proposalId
+ * copies, or per-citation evidence ledgers (content hashes, generation and
+ * commit repeated on every finding). Live prompts carried ~52k chars of that
+ * bookkeeping for 20 critiques; dropping it preserves every semantic field
+ * while shrinking the synthesis prompt. The validator, evidence summary and
+ * stored critiques are unchanged.
+ */
+export function compactCritiquesForSynthesis(critiques: PeerCritique[]): Array<Record<string, unknown>> {
+  return critiques.map((critique) => ({
+    proposalId: critique.proposalId,
+    criticRole: critique.criticRole,
+    verdict: critique.verdict,
+    weaknesses: critique.weaknesses,
+    missingConsiderations: critique.missingConsiderations,
+    citations: critique.citations,
+    ...(critique.suggestedVerification?.length ? { suggestedVerification: critique.suggestedVerification } : {}),
+    ...(critique.confidence !== undefined ? { confidence: critique.confidence } : {}),
+    ...(critique.speculative !== undefined ? { speculative: critique.speculative } : {}),
+    ...(critique.findings?.length
+      ? {
+        findings: critique.findings.map((finding) => ({
+          description: finding.description,
+          type: finding.type,
+          classification: finding.classification,
+          citations: finding.citations,
+          ...(finding.suggestedVerification?.length ? { suggestedVerification: finding.suggestedVerification } : {}),
+          ...(finding.independentVerification ? { independentVerification: finding.independentVerification } : {}),
+        })),
+      }
+      : {}),
+  }));
+}
+
 export function createBrokeredEvolution(options: {
   broker: SafetyBroker;
   provider: ModelProvider;
@@ -460,7 +499,10 @@ export function createBrokeredEvolution(options: {
     },
     critique: async (critic, proposal, context, options) => {
       const signal = options?.signal;
-      const prompt = `${CRITIC_RUBRICS[critic]}\n\n${PEER_REVIEW_BRIEF}\n\nCONTEXT:\n${context}\n\nPROPOSAL (${proposal.role}):\n${JSON.stringify(proposal)}\n\n${CRITIQUE_JSON_CONTRACT}`;
+      // PEER_REVIEW_BRIEF is already in the critic agent's instructions
+      // (system message); repeating it in the user prompt billed ~450 chars
+      // on every one of 20 critique calls for no new instruction.
+      const prompt = `${CRITIC_RUBRICS[critic]}\n\nCONTEXT:\n${context}\n\nPROPOSAL (${proposal.role}):\n${JSON.stringify(proposal)}\n\n${CRITIQUE_JSON_CONTRACT}`;
       try {
         return parseCritique(await call("critique", prompt, critic, signal), critic);
       } catch (error) {
@@ -474,7 +516,7 @@ export function createBrokeredEvolution(options: {
     },
     synthesize: async (proposals, critiques, context, summary) => {
       const evidenceBlock = summary ? `\n\n${formatSynthesisEvidence(summary)}` : "";
-      const prompt = `${SYNTHESIS_BRIEF}\n\nCONTEXT:\n${context}${evidenceBlock}\n\nPROPOSALS:\n${JSON.stringify(proposals)}\n\nCRITIQUES:\n${JSON.stringify(critiques)}\n\nRespond as JSON: {"variants":[{"kind":"standalone"|"synthesized"|"minimal-risk"|"high-impact","description":string,"parentProposalIds":string[],"retained":string[],"discarded":string[],"combined":string[],"rationale":string}]}. Exactly 4 variants, one per kind. Keep it compact so the JSON fits the output cap: description and rationale at most 240 characters each; retained, discarded and combined at most 3 items each, at most 80 characters per item. No prose outside the JSON object.`;
+      const prompt = `${SYNTHESIS_BRIEF}\n\nCONTEXT:\n${context}${evidenceBlock}\n\nPROPOSALS:\n${JSON.stringify(proposals)}\n\nCRITIQUES (compact; classifications are orchestrator-assigned):\n${JSON.stringify(compactCritiquesForSynthesis(critiques))}\n\nRespond as JSON: {"variants":[{"kind":"standalone"|"synthesized"|"minimal-risk"|"high-impact","description":string,"parentProposalIds":string[],"retained":string[],"discarded":string[],"combined":string[],"rationale":string}]}. Exactly 4 variants, one per kind. Keep it compact so the JSON fits the output cap: description and rationale at most 240 characters each; retained, discarded and combined at most 3 items each, at most 80 characters per item. No prose outside the JSON object.`;
       try {
         return parseSynthesis(await call("synthesis", prompt), proposals);
       } catch (error) {
