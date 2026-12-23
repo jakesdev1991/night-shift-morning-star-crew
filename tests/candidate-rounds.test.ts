@@ -8,6 +8,7 @@ import { runOmegaEvolution, type EvolutionRoundsDeps } from "../src/lab/evolutio
 import { fourVariants } from "./fixtures.ts";
 import type { CandidateEvaluation, LabCandidate } from "../src/lab/tournament.ts";
 import type { SynthesisVariant } from "../src/lab/evolution-rounds.ts";
+import { buildImplementContext } from "../src/lab/candidate-implementer.ts";
 
 const git = (cwd: string, ...args: string[]): string => execFileSync("git", args, { cwd, encoding: "utf8" });
 
@@ -179,5 +180,68 @@ test("resumed runs reuse checkpointed implementations instead of re-calling the 
   } finally {
     await repo.cleanup();
     await rm(checkpointDir, { recursive: true, force: true });
+  }
+});
+
+test("declared scope exceeding the context budget fails closed before dispatch and is recorded", async () => {
+  const repo = await gitFixture();
+  try {
+    const run = roundsDeps(repo.dir, repo.base, {
+      implement: async () => { throw new Error("provider must not be called"); },
+    });
+    run.deps.implementContextFor = (variant, proposals) => buildImplementContext({
+      repoRoot: repo.dir, baseCommit: repo.base, variant, proposals, maxTotalChars: 10,
+    });
+    const result = await runOmegaEvolution(run.deps);
+    assert.equal(run.counts.implement, 0, "no provider dispatch when declared contents exceed the budget");
+    assert.equal(result.tournament.status, "blocked");
+    assert.equal(run.candidates.length, 4);
+    for (const candidate of run.candidates) {
+      assert.equal(candidate.patch, undefined);
+      assert.match(candidate.implementationError ?? "", /implement scope refused before dispatch: declared implement scope exceeds the context budget/);
+      assert.match(candidate.implementationError ?? "", /src\/b\.ts/);
+    }
+    const scopeEvents = run.events.filter((event) => event.type === "evolution.implement_scope_failed");
+    assert.equal(scopeEvents.length, 4);
+    for (const event of scopeEvents) {
+      assert.deepEqual(event.data.declaredPaths, ["src/b.ts"]);
+      assert.equal(event.data.budgetChars, 10);
+      assert.ok((event.data.requiredChars as number) > 10);
+      assert.match(String(event.data.reason), /budget is 10/);
+    }
+    assert.equal(run.events.filter((event) => event.type === "evolution.implement_attempt").length, 0, "nothing was dispatched");
+    assert.equal(run.events.filter((event) => event.type === "evolution.implement_failed").length, 4);
+  } finally {
+    await repo.cleanup();
+  }
+});
+
+test("a patch editing an undeclared path is rejected and never retried", async () => {
+  const repo = await gitFixture();
+  try {
+    const undeclaredPatch = [
+      "diff --git a/src/other.ts b/src/other.ts",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/src/other.ts",
+      "@@ -0,0 +1 @@",
+      "+export const other = 1;",
+      "",
+    ].join("\n");
+    const run = roundsDeps(repo.dir, repo.base, {
+      implement: async () => ({ patch: undeclaredPatch, summary: "edit an undeclared file" }),
+    });
+    const result = await runOmegaEvolution(run.deps);
+    assert.equal(run.counts.implement, 4, "one call per variant: an out-of-scope edit is not repaired by a second billed call");
+    assert.equal(result.tournament.status, "blocked");
+    for (const candidate of run.candidates) {
+      assert.equal(candidate.patch, undefined);
+      assert.match(candidate.implementationError ?? "", /rejected out-of-scope edit: patch edits undeclared path\(s\) src\/other\.ts \(declared: src\/b\.ts\)/);
+    }
+    const scopeAttempts = run.events.filter((event) => event.type === "evolution.implement_attempt" && event.data.errorCategory === "out_of_scope");
+    assert.equal(scopeAttempts.length, 4);
+    assert.ok(scopeAttempts.every((event) => event.data.retryable === false));
+  } finally {
+    await repo.cleanup();
   }
 });

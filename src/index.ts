@@ -104,7 +104,10 @@ export { attemptWinnerMerge } from "./verification/winner-merge.ts";
 export type { MergeDecision } from "./verification/winner-merge.ts";
 export { reviewDiff, boundedScopePaths, scanDiffForSecrets } from "./verification/diff-review.ts";
 export type { DiffReviewResult, SecretFinding } from "./verification/diff-review.ts";
-export { parseImplementation, buildImplementPrompt, buildImplementContext, IMPLEMENT_JSON_CONTRACT } from "./lab/candidate-implementer.ts";
+export {
+  parseImplementation, buildImplementPrompt, buildImplementContext, IMPLEMENT_JSON_CONTRACT,
+  declaredImplementPaths, ImplementScopeError, IMPLEMENT_CONTEXT_MAX_FILES, IMPLEMENT_CONTEXT_MAX_TOTAL_CHARS,
+} from "./lab/candidate-implementer.ts";
 export type { ImplementationDraft } from "./lab/candidate-implementer.ts";
 export { bwrapAvailable, resolveSandbox, sandboxCommand } from "./execution/sandbox.ts";
 export { createSandboxedTirionExecutor, buildTirionSandboxArgs, buildTirionSandboxPrefix } from "./execution/tirion-sandbox.ts";

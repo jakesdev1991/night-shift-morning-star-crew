@@ -79,10 +79,20 @@ required. Do not use model-generated gate assertions as proof.
    call is one direct provider turn (low reasoning effort, no Omega agent
    loop — a continuation turn after a truncated answer billed a second
    dispatch that then stalled for 8 minutes live). The implementation prompt
-   carries complete base-commit files only — never a file sliced mid-function
-   — within a 6k-char budget (typically one small file, prompt ≈7k chars),
-   and a file that does not fit is omitted with an explicit out-of-scope
-   note. The runners raise `OMEGA_MODEL_FIRST_BYTE_TIMEOUT_MS` to 600000
+   carries COMPLETE base-commit contents for EVERY path the variant declares
+   (the union of its parent proposals' change paths) — never a file sliced
+   mid-function and never a declared file dropped as "out of scope" — within
+   a bounded budget (`IMPLEMENT_CONTEXT_MAX_FILES` 4 files,
+   `IMPLEMENT_CONTEXT_MAX_TOTAL_CHARS` 24000 chars). Declared contents that
+   exceed the budget fail closed BEFORE any model dispatch with an
+   `ImplementScopeError` and a recorded `evolution.implement_scope_failed`
+   event (`declaredPaths`, `budgetChars`, `requiredChars`, reason); no partial
+   context is ever sent (live cycle 2 on 2026-12-23 declined all four
+   variants because the declared `src/evidence/run-log.ts` was omitted as
+   "out of scope"). A declared path absent from the base commit is labelled
+   as such in the prompt (new-file case). A diff that edits a path outside
+   the variant's declared list is rejected (`out_of_scope`) without a second
+   billed call. The runners raise `OMEGA_MODEL_FIRST_BYTE_TIMEOUT_MS` to 600000
    unless already set: with the 240s default a live implementation call
    stalled before its first streamed byte. Patches are applied strict first,
    then `--recount`, then `--recount --ignore-whitespace`, and the mode used

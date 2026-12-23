@@ -10,7 +10,7 @@ import { runEvolutionMission, type MissionRun } from "../src/lab/mission.ts";
 import { createLiveCandidateArena } from "../src/lab/arena-wiring.ts";
 import { createGithubPrOps } from "../src/verification/github-pr.ts";
 import { attemptWinnerMerge, type MergeDecision } from "../src/verification/winner-merge.ts";
-import { buildImplementContext } from "../src/lab/candidate-implementer.ts";
+import { buildImplementContext, IMPLEMENT_CONTEXT_MAX_FILES } from "../src/lab/candidate-implementer.ts";
 import { loadRoutes } from "../src/routing/model-routing.ts";
 import type { SafetyBroker } from "../src/safety/broker.ts";
 import type { RunLog } from "../src/evidence/run-log.ts";
@@ -85,7 +85,7 @@ export async function runArenaCycle(options: {
       synthesize: evolution.synthesize,
       implement: evolution.implement,
       implementContextFor: (variant, proposals) =>
-        buildImplementContext({ repoRoot, baseCommit: options.baseCommit, variant, proposals, maxFiles: options.maxImplementFiles ?? 2 }),
+        buildImplementContext({ repoRoot, baseCommit: options.baseCommit, variant, proposals, maxFiles: options.maxImplementFiles ?? IMPLEMENT_CONTEXT_MAX_FILES }),
     },
     settle: () => options.broker.drain(30_000),
   });

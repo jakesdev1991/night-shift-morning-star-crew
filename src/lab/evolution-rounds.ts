@@ -8,7 +8,9 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { runTournament, type CandidateEvaluation, type LabCandidate, type LabResult } from "./tournament.ts";
-import { buildImplementPrompt, type ImplementationDraft } from "./candidate-implementer.ts";
+import {
+  buildImplementPrompt, declaredImplementPaths, ImplementScopeError, type ImplementationDraft,
+} from "./candidate-implementer.ts";
 import { previewPatch } from "./worktree.ts";
 import { sha256 } from "./candidate-attestation.ts";
 import { TransactionalCheckpointStore } from "../persistence/transactional.ts";
@@ -711,9 +713,7 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
   }
 
   // Round 4 — candidates from synthesis compete; measurement decides; gates are absolute.
-  const declaredPaths = (variant: SynthesisVariant): string[] => [...new Set(
-    variant.parentProposalIds.flatMap((id) => proposals.find((p) => p.id === id)?.changes.map((c) => c.path) ?? []),
-  )];
+  const declaredPaths = (variant: SynthesisVariant): string[] => declaredImplementPaths(variant, proposals);
   const candidates: LabCandidate[] = [];
   if (!deps.implement) {
     for (const [i, variant] of synthesis.variants.entries()) {
@@ -744,7 +744,28 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
         await emit("evolution.implementation_reused", { id, kind: variant.kind, changedPaths: cached.changedPaths });
         continue;
       }
-      const implContext = deps.implementContextFor ? await deps.implementContextFor(variant, active) : context;
+      const variantDeclaredPaths = declaredPaths(variant);
+      let implContext: string;
+      try {
+        implContext = deps.implementContextFor ? await deps.implementContextFor(variant, active) : context;
+      } catch (error) {
+        if (!(error instanceof ImplementScopeError)) throw error;
+        // Fail closed BEFORE dispatch: the variant's declared files cannot be
+        // provided complete within the context budget, so no partial prompt is
+        // sent to the model (live cycle 2 declined every variant for exactly
+        // this mismatch). The refusal and its reason are recorded.
+        const reason = `implement scope refused before dispatch: ${error.message}`;
+        candidates.push({ id, description, changedPaths: [], implementationError: reason });
+        implementations.push({ kind: variant.kind, changedPaths: [], summary: "", error: reason });
+        await emit("evolution.implement_scope_failed", {
+          id, kind: variant.kind, declaredPaths: error.declaredPaths, budgetChars: error.budgetChars,
+          requiredChars: error.requiredChars, reason: error.message.slice(0, 300),
+        });
+        await emit("evolution.implement_failed", { id, kind: variant.kind, reason: reason.slice(0, 300) });
+        state.implementations = implementations;
+        await persist(`implementation-${variant.kind}`);
+        continue;
+      }
       let patch: string | undefined;
       let changedPaths: string[] = [];
       let summary = "";
@@ -775,10 +796,22 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
           } else {
             const preview = await previewPatch({ repo: repoRoot, baseCommit: mission.baseCommit, patch: draft.patch });
             if (preview.ok) {
-              patch = draft.patch;
-              changedPaths = preview.changedPaths;
-              summary = draft.summary;
-              failureCategory = undefined;
+              const undeclaredPaths = preview.changedPaths.filter((path) => !variantDeclaredPaths.includes(path));
+              if (undeclaredPaths.length > 0) {
+                // Declared-paths rule, enforced independently of the model:
+                // a diff editing a path the variant did not declare is
+                // rejected outright, never accepted as an out-of-scope edit.
+                failure = `rejected out-of-scope edit: patch edits undeclared path(s) ${undeclaredPaths.join(", ")} `
+                  + `(declared: ${variantDeclaredPaths.join(", ") || "none"})`;
+                failureCategory = "out_of_scope";
+                failureExcerpt = draft.patch;
+                noRetry = true;
+              } else {
+                patch = draft.patch;
+                changedPaths = preview.changedPaths;
+                summary = draft.summary;
+                failureCategory = undefined;
+              }
             } else {
               failure = `patch does not apply: ${preview.reason}`;
               failureCategory = "invalid_patch";
