@@ -139,18 +139,26 @@ export function createGithubPrOps(options: {
 
     mergePr: async ({ prNumber, expectedCommit }) => {
       let mergeable = "";
+      let isDraft = false;
       for (let attempt = 1; attempt <= mergeableAttempts; attempt += 1) {
-        const view = await viewPr(prNumber, "state,headRefOid,mergeable,mergeStateStatus");
+        const view = await viewPr(prNumber, "state,headRefOid,mergeable,mergeStateStatus,isDraft");
         if (view.state !== "OPEN") throw new Error(`PR #${prNumber} is ${String(view.state)}, not OPEN`);
         if (view.headRefOid !== expectedCommit) {
           throw new Error(`PR #${prNumber} head ${String(view.headRefOid)} does not match candidate commit ${expectedCommit}`);
         }
+        isDraft = view.isDraft === true;
         mergeable = String(view.mergeable ?? "UNKNOWN");
         if (mergeable === "MERGEABLE") break;
         if (mergeable === "CONFLICTING") throw new Error(`PR #${prNumber} is CONFLICTING (${String(view.mergeStateStatus)}); refusing to merge`);
         if (attempt < mergeableAttempts) await sleep(3_000);
       }
       if (mergeable !== "MERGEABLE") throw new Error(`PR #${prNumber} mergeability is ${mergeable || "UNKNOWN"}; refusing to merge`);
+      if (isDraft) {
+        // Candidate PRs stay draft while gates evaluate; GitHub refuses to
+        // merge a draft, so mark it ready first (proven live: PR #71).
+        const ready = await run(ghBin, ["pr", "ready", String(prNumber)], { cwd: repoRoot, env, timeoutMs: 60_000 });
+        if (!ready.ok) throw fail(`gh pr ready #${prNumber}`, ready);
+      }
       const merge = await run(ghBin, ["pr", "merge", String(prNumber), "--merge", "--delete-branch"], { cwd: repoRoot, env, timeoutMs: 120_000 });
       if (!merge.ok) {
         // The merge may have landed even if local branch cleanup failed.
