@@ -3,8 +3,62 @@ import { promisify } from "node:util";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { resolveBinary } from "../execution/binaries.ts";
 
 const exec = promisify(execFile);
+
+export type PatchPreview =
+  | { ok: true; changedPaths: string[] }
+  | { ok: false; reason: string };
+
+/**
+ * Dry-run a candidate patch in a detached worktree at the base commit: it
+ * must apply with `git apply` and change at least one file. Returns the
+ * observed changed paths, or the concrete reason it was rejected.
+ */
+export async function previewPatch(options: { repo: string; baseCommit: string; patch: string }): Promise<PatchPreview> {
+  if (!options.baseCommit.trim() || !options.patch.trim()) return { ok: false, reason: "empty patch or base commit" };
+  if (options.patch.length > 2_000_000) return { ok: false, reason: "patch exceeds 2MB" };
+  const git = resolveBinary("git");
+  let base: string;
+  try {
+    base = (await exec(git, ["rev-parse", "--verify", "--end-of-options", `${options.baseCommit}^{commit}`], { cwd: options.repo })).stdout.trim();
+  } catch (error) {
+    return { ok: false, reason: `base commit not resolvable: ${(error as Error).message.slice(0, 120)}` };
+  }
+  if (!/^[a-f0-9]{40,64}$/.test(base)) return { ok: false, reason: "base commit is not a full object id" };
+  const dir = await mkdtemp(join(tmpdir(), "night-shift-preview-"));
+  const worktree = join(dir, "worktree");
+  const patchFile = join(dir, "candidate.patch");
+  let added = false;
+  try {
+    await writeFile(patchFile, options.patch, { mode: 0o400 });
+    await exec(git, ["worktree", "add", "--detach", worktree, base], { cwd: options.repo });
+    added = true;
+    try {
+      await exec(git, ["apply", "--", patchFile], { cwd: worktree, maxBuffer: 4_000_000 });
+    } catch (error) {
+      const failure = error as { stderr?: string; stdout?: string };
+      return { ok: false, reason: ((failure.stderr ?? "") + (failure.stdout ?? "")).trim().slice(0, 300) || "git apply failed" };
+    }
+    await exec(git, ["add", "-N", "--", "."], { cwd: worktree });
+    const changed = await exec(git, ["diff", "--name-only", "-z", "--", "."], { cwd: worktree, maxBuffer: 4_000_000 });
+    const changedPaths = changed.stdout.split("\0").filter(Boolean);
+    if (changedPaths.length === 0) return { ok: false, reason: "patch applies but changes no files" };
+    return { ok: true, changedPaths };
+  } catch (error) {
+    return { ok: false, reason: (error as Error).message.slice(0, 200) };
+  } finally {
+    if (added) {
+      try {
+        await exec(git, ["worktree", "remove", "--force", worktree], { cwd: options.repo });
+      } catch {
+        // Best-effort cleanup; the temp dir removal below still runs.
+      }
+    }
+    await rm(dir, { recursive: true, force: true });
+  }
+}
 export interface PatchTrial {
   changedPaths: string[];
   diff: string;

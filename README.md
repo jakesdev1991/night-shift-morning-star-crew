@@ -18,7 +18,16 @@ morning report, not a surprise.
 > verified hash-chained run log, a drained broker and an honest morning
 > report (`runs/smoke-2026-12-22T14-06-02-659Z-report.md`); the tournament
 > ended `blocked` because the smoke evaluator supplies no real gates, so it
-> is **not** a successful end-to-end mission. The SonarQube Cloud gate is
+> is **not** a successful end-to-end mission. **Dec 23:** the candidate arena
+> is now wired into the six-hour and smoke runners — each synthesis variant
+> is implemented as a unified diff, applied in an isolated worktree, checked
+> by the real typecheck + test suite, reviewed by a deterministic diff
+> review (scope, size, secret scan), and pushed to a draft PR so SonarCloud
+> analyzes that exact candidate commit; the winner merges only when all
+> three gates bind its commit and diff (`src/lab/candidate-arena.ts`,
+> `src/verification/winner-merge.ts`, `runs/arena-smoke.ts`). Offline tests
+> cover the path; a live arena smoke is the next required demonstration.
+> The SonarQube Cloud gate is
 > `OK` on `main` and on the merged hardening PRs (#41–#44, quality-gate API
 > checked Dec 22). **Not yet demonstrated:** a live winning candidate with
 > candidate-bound SonarQube verification, live-provider per-call metering of

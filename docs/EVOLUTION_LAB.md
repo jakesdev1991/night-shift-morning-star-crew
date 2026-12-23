@@ -58,6 +58,43 @@ by the director. A production adapter must bind results to the candidate's
 actual commit/diff, verify evidence, and obtain genuine human approval where
 required. Do not use model-generated gate assertions as proof.
 
+## Candidate arena (real gates, Dec 23 2026)
+
+`src/lab/candidate-arena.ts` is the production evaluator passed to
+`runTournament`:
+
+1. The implementation stage (`src/lab/candidate-implementer.ts`) converts each
+   synthesis variant into a unified diff using the base-commit sources. The
+   diff is dry-run applied with `previewPatch`; a variant whose patch does not
+   apply becomes a candidate with `changedPaths: []` and an
+   `implementationError` (one repair attempt is allowed).
+2. `createCandidateArena` creates an isolated git worktree at the base commit
+   on a `arena/<base>/<candidate>` branch, applies the patch, derives the
+   changed paths from `git apply --numstat`, commits, and runs the real
+   `npm run typecheck` + `npm test` in that worktree.
+3. The `review` gate is a deterministic scan of the applied diff
+   (`src/verification/diff-review.ts`): diff non-empty, bounded
+   repo-relative scope (no sensitive paths, ≤20 files), no secret-like
+   added lines. Secret values are never emitted.
+4. The `sonar` gate pushes the candidate commit to a draft PR and polls
+   SonarCloud's pull-request analysis list for an analysis whose `revision`
+   is exactly that commit, then reads the quality gate for that analysis id
+   (`verifyCandidatePrSonar`). No analysis within the timeout is a real
+   failure verdict with the elapsed reason, never `unknown`.
+5. Every gate evidence string starts with `commit:<sha> diff:<sha256>
+   base:<sha>`, so `attemptWinnerMerge` can refuse a merge unless all three
+   required gates are `pass` and bind the exact candidate commit and diff
+   hash. The winner merges through `gh pr merge` (head commit is re-checked
+   first); losing candidate PRs are closed with the reason; nothing merges
+   directly to main.
+
+Sonar analysis is produced by GitHub Actions on the PR (`sonar.yml`); the
+arena verifies the analysis exists for the candidate revision rather than
+trusting the model or the local test run. The runner caps candidate PRs per
+arena (`maxSonarCandidates`, default 2) so a cycle cannot flood the repository
+with draft PRs; a candidate that passes tests but hits the cap gets a `sonar`
+gate failure that states the cap reason.
+
 ## Semantic memory (hosted embeddings + local vector storage)
 
 `HostedEmbeddings` accepts an explicitly configured HTTPS endpoint implementing

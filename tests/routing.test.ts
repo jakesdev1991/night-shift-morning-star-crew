@@ -109,11 +109,14 @@ test("route decisions are reported per stage at construction", () => {
   } finally {
     delete process.env.LITELLM_API_KEY;
   }
-  assert.equal(decisions.length, 3);
-  assert.deepEqual(decisions.map((d) => d.stage), ["proposal", "critique", "synthesis"]);
+  assert.equal(decisions.length, 4);
+  assert.deepEqual(decisions.map((d) => d.stage), ["proposal", "critique", "synthesis", "implement"]);
   assert.equal(decisions[0].backend, "litellm");
   assert.equal(decisions[0].model, "ns-reason-a");
   assert.equal(decisions[1].backend, "direct");
+  // The implementation stage reuses the synthesis route's backend/model.
+  assert.equal(decisions[3].backend, decisions[2].backend);
+  assert.equal(decisions[3].model, decisions[2].model);
 });
 
 test("litellm route without base URL config still constructs against the default localhost proxy when key is set", () => {

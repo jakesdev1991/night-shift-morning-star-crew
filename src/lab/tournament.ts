@@ -8,6 +8,10 @@ export interface LabCandidate {
   id: string;
   description: string;
   changedPaths: string[];
+  /** Unified diff produced by the implementation stage; applied and verified by the arena. */
+  patch?: string;
+  /** Non-empty when the implementation stage could not produce an applicable patch. */
+  implementationError?: string;
 }
 export interface LabGate { name: string; state: GateState; evidence?: string }
 export interface CandidateEvaluation {
