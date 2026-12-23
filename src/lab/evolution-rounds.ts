@@ -749,19 +749,27 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
       let changedPaths: string[] = [];
       let summary = "";
       let failure: string | undefined;
+      let refused = false;
       let promptChars = 0;
-      for (let attempt = 1; attempt <= 2 && !patch; attempt += 1) {
+      for (let attempt = 1; attempt <= 2 && !patch && !refused; attempt += 1) {
         try {
           const prompt = buildImplementPrompt({ mission, variant, proposals: active, sourceContext: implContext, repair: attempt > 1 ? failure : undefined });
           promptChars = prompt.length;
           const draft = await deps.implement(prompt, variant);
-          const preview = await previewPatch({ repo: repoRoot, baseCommit: mission.baseCommit, patch: draft.patch });
-          if (preview.ok) {
-            patch = draft.patch;
-            changedPaths = preview.changedPaths;
-            summary = draft.summary;
+          if (!draft.patch.trim()) {
+            // Explicit model refusal with a stated reason: retrying the same
+            // complete sources would just bill another call.
+            refused = true;
+            failure = `model declined to implement: ${draft.summary.trim() || "no reason given"}`;
           } else {
-            failure = `patch does not apply: ${preview.reason}`;
+            const preview = await previewPatch({ repo: repoRoot, baseCommit: mission.baseCommit, patch: draft.patch });
+            if (preview.ok) {
+              patch = draft.patch;
+              changedPaths = preview.changedPaths;
+              summary = draft.summary;
+            } else {
+              failure = `patch does not apply: ${preview.reason}`;
+            }
           }
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
