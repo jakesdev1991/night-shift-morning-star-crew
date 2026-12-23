@@ -137,8 +137,9 @@ test("brokered implement attaches the offending model output to the parse error"
   await assert.rejects(
     () => evo.implement("PROMPT TEXT", variant),
     (error: Error & { excerpt?: string }) => {
-      assert.match(error.message, /implementation invalid: no JSON object in model output/);
+      assert.match(error.message, /implementation invalid JSON: no JSON object in model output/);
       assert.equal(error.excerpt, raw, "the raw output is carried for the repair prompt");
+      assert.equal((error as Error & { category?: string }).category, "invalid_json");
       return true;
     },
   );
@@ -224,7 +225,7 @@ test("bad-then-good through the brokered model: the repair prompt shows the mode
     const repairs = run.prompts.filter((entry) => entry.prompt.includes("EXCERPT OF YOUR PREVIOUS OUTPUT"));
     assert.equal(repairs.length, 4, "each variant got exactly one repair prompt");
     for (const entry of repairs) {
-      assert.match(entry.prompt, /Your previous attempt failed or was invalid: implementation invalid: no JSON object in model output/);
+      assert.match(entry.prompt, /Your previous attempt failed or was invalid: implementation invalid JSON: no JSON object in model output/);
       assert.ok(entry.prompt.includes("here is my plan, no JSON yet"), "the offending output is echoed back");
       assert.match(entry.prompt, /starting with \{ and ending with \}/);
     }
@@ -237,28 +238,29 @@ test("bad-then-good through the brokered model: the repair prompt shows the mode
   }
 });
 
-test("timeout on attempt 1 retries with a smaller-output JSON-only directive", async () => {
+test("timeout on attempt 1 is recorded distinctly and is not retried", async () => {
   const repo = await gitFixture();
   try {
     let calls = 0;
-    const run = roundsDeps(repo.dir, repo.base, async (prompt) => {
+    const run = roundsDeps(repo.dir, repo.base, async () => {
       calls += 1;
-      if (!prompt.includes("previous attempt failed")) {
-        throw new Error("The operation was aborted due to timeout: the model call received nothing for 300000 ms (timeoutMs, the idle limit).");
-      }
-      return { patch: patchB(2), summary: "bump to 2" };
+      throw new Error("The operation was aborted due to timeout: the model call received nothing for 300000 ms (timeoutMs, the idle limit).");
     });
     const result = await runOmegaEvolution(run.deps);
-    assert.equal(calls, 8, "one repair attempt per timed-out variant");
-    const repairs = run.prompts.filter((entry) => entry.prompt.includes("previous attempt failed"));
-    assert.equal(repairs.length, 4);
-    for (const entry of repairs) {
-      assert.match(entry.prompt, /aborted due to timeout/);
-      assert.match(entry.prompt, /SMALLER diff/);
-      assert.match(entry.prompt, /fewer hunks/);
-      assert.match(entry.prompt, /starting with \{ and ending with \}/);
+    assert.equal(calls, 4, "one call per variant: a provider timeout is never retried");
+    assert.equal(run.prompts.filter((entry) => entry.prompt.includes("previous attempt failed")).length, 0);
+    for (const candidate of run.candidates) {
+      assert.match(candidate.implementationError ?? "", /aborted due to timeout/);
+      assert.doesNotMatch(candidate.implementationError ?? "", /JSON|not a unified diff|schema/);
     }
-    assert.equal(result.tournament.status, "selected");
+    const attempts = run.events.filter((event) => event.type === "evolution.implement_attempt");
+    assert.equal(attempts.length, 4);
+    for (const event of attempts) {
+      assert.equal(event.data.ok, false);
+      assert.equal(event.data.errorCategory, "timeout");
+      assert.equal(event.data.retryable, false);
+    }
+    assert.equal(result.tournament.status, "blocked");
   } finally {
     await repo.cleanup();
   }

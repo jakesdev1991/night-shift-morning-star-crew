@@ -64,6 +64,9 @@ export async function runArenaCycle(options: {
     onDispatch: async (dispatch: RouteDispatch) => {
       await options.runLog.append(dispatch.outcome === "attempt" ? "route.dispatch" : `route.dispatch_${dispatch.outcome}`, dispatch as unknown as Record<string, unknown>);
     },
+    onImplementCall: async (diagnostic) => {
+      await options.runLog.append("evolution.implement_response", diagnostic as unknown as Record<string, unknown>);
+    },
   });
   const result = await runEvolutionMission({
     mission: { kind: "evolution", goal: options.goal, baseCommit: options.baseCommit },

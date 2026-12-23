@@ -218,6 +218,82 @@ export interface RouteDecision {
   maxOutputTokens: number;
 }
 
+export const DEFAULT_IMPLEMENT_TIMEOUT_MS = 180_000;
+
+export type ImplementOutcomeCategory =
+  | "success"
+  | "empty"
+  | "refusal"
+  | "truncated"
+  | "invalid_json"
+  | "invalid_schema"
+  | "invalid_patch"
+  | "timeout"
+  | "provider_error"
+  | "broker_hard_stop";
+
+/** Per-call implementation diagnostics recorded as evidence. Never contains the response body. */
+export interface ImplementCallDiagnostic {
+  stage: "implement";
+  variantKind: string;
+  backend: RouteBackend;
+  model: string;
+  account: string;
+  servedModel?: string;
+  latencyMs: number;
+  /** Raw text length in characters (never the raw text itself). */
+  contentChars: number;
+  finishReason?: string;
+  refusal?: string;
+  category: ImplementOutcomeCategory;
+  outcome: "success" | "error";
+  patchChars?: number;
+  error?: string;
+}
+
+type TaggedError = Error & { category?: ImplementOutcomeCategory; retryable?: boolean; fatal?: boolean; excerpt?: string };
+
+function taggedError(category: ImplementOutcomeCategory, message: string, options: { retryable?: boolean; fatal?: boolean } = {}): TaggedError {
+  const error = new Error(message) as TaggedError;
+  error.category = category;
+  if (options.retryable !== undefined) error.retryable = options.retryable;
+  if (options.fatal === true) error.fatal = true;
+  return error;
+}
+
+export function isTimeoutFailureMessage(message: string): boolean {
+  return /aborted due to timeout|timed?\s?out|idle limit|firstByteTimeout|stream stalled|received nothing for \d+ ms|no first byte/i.test(message);
+}
+
+function isTimeoutError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  const name = error instanceof Error ? error.name : "";
+  const code = (error as { code?: unknown } | null)?.code;
+  return name === "TimeoutError" || code === "MODEL_STREAM_STALLED" || isTimeoutFailureMessage(message);
+}
+
+function extractFinishReason(response: { raw?: unknown; metadata?: unknown; truncation?: unknown }): string | undefined {
+  const raw = response.raw as { choices?: Array<{ finish_reason?: unknown }> } | null | undefined;
+  const fromChoices = raw?.choices?.[0]?.finish_reason;
+  if (typeof fromChoices === "string" && fromChoices) return fromChoices;
+  const metadata = response.metadata as { finishReason?: unknown } | null | undefined;
+  if (typeof metadata?.finishReason === "string" && metadata.finishReason) return metadata.finishReason;
+  if (response.truncation) return "truncated";
+  return undefined;
+}
+
+function servedModelOf(response: { metadata?: unknown; raw?: unknown }): string | undefined {
+  const metadata = response.metadata as { servedModel?: unknown } | null | undefined;
+  if (typeof metadata?.servedModel === "string" && metadata.servedModel) return metadata.servedModel;
+  const raw = response.raw as { model?: unknown } | null | undefined;
+  return typeof raw?.model === "string" && raw.model ? raw.model : undefined;
+}
+
+function isTruncated(finishReason: string | undefined, response: { truncation?: unknown }): boolean {
+  if (response.truncation) return true;
+  return finishReason === "length" || finishReason === "max_tokens" || finishReason === "max_output_tokens";
+}
+
 export interface RouteDispatch {
   seq: number;
   stage: DispatchStage;
@@ -352,6 +428,18 @@ export function createBrokeredEvolution(options: {
   localResponseFormat?: Record<string, unknown>;
   /** Hard per-role / per-stage dispatch caps. Defaults to DEFAULT_DISPATCH_CAPS. */
   dispatchCaps?: DispatchCaps;
+  /**
+   * Per-call diagnostics for the implementation stage (model identity,
+   * latency, response length, finish reason, refusal, failure category).
+   * Never receives the raw response text.
+   */
+  onImplementCall?: (diagnostic: ImplementCallDiagnostic) => void | Promise<void>;
+  /**
+   * Idle deadline for one implementation provider call in ms (default
+   * DEFAULT_IMPLEMENT_TIMEOUT_MS = 180000). A stalled call aborts once and
+   * is not retried; the 300000 ms transport default is never waited out twice.
+   */
+  implementTimeoutMs?: number;
 }): BrokeredEvolution {
   const { broker, provider, cwd } = options;
   const routes = options.routes ?? DEFAULT_ROUTES;
@@ -390,6 +478,11 @@ export function createBrokeredEvolution(options: {
       }
     }
   }
+  const implementTimeoutMs = (() => {
+    const raw = options.implementTimeoutMs ?? Number(process.env.NIGHT_SHIFT_IMPLEMENT_TIMEOUT_MS);
+    const value = Number.isFinite(raw) && raw >= 1000 ? Math.floor(raw) : DEFAULT_IMPLEMENT_TIMEOUT_MS;
+    return value;
+  })();
   let dispatchSeq = 0;
   const stageDispatches = new Map<DispatchStage, number>();
   const roleDispatches = new Map<string, number>();
@@ -623,7 +716,25 @@ export function createBrokeredEvolution(options: {
       // the single repair attempt, so a JSON parse failure and an unapplicable
       // diff share one bounded loop and one dispatch cap. No Omega agent loop
       // (its continuation turn billed a second dispatch that stalled live).
-      let response: { content?: unknown };
+      const route = routes.synthesis;
+      const baseDiag = {
+        stage: "implement" as const,
+        variantKind: variant.kind,
+        backend: route.backend,
+        model: route.model,
+        account: route.account,
+      };
+      const startedAt = Date.now();
+      const callSignal = (() => {
+        try { return AbortSignal.timeout(implementTimeoutMs); } catch { return undefined; }
+      })();
+      let response: {
+        content?: unknown;
+        raw?: unknown;
+        metadata?: unknown;
+        decline?: { kind?: string; providerReason?: string };
+        truncation?: unknown;
+      };
       try {
         response = await implementProvider.generate({
           agent: implementSpec,
@@ -636,20 +747,116 @@ export function createBrokeredEvolution(options: {
           maxOutputTokens: routes.synthesis.maxOutputTokens,
           reasoningEffort: "low",
           metadata: { variantKind: variant.kind },
+          ...(callSignal ? { signal: callSignal } : {}),
         });
       } catch (error) {
-        throw fatal(error);
+        const latencyMs = Date.now() - startedAt;
+        const message = error instanceof Error ? error.message : String(error);
+        const brokerFatal = fatal(error) as TaggedError;
+        const timeout = isTimeoutError(error);
+        const category: ImplementOutcomeCategory = brokerFatal.fatal ? "broker_hard_stop" : timeout ? "timeout" : "provider_error";
+        const failureMessage =
+          category === "timeout"
+            ? `implementation timeout: ${message}`
+            : category === "broker_hard_stop"
+              ? message
+              : `implementation provider error: ${message}`;
+        await options.onImplementCall?.({
+          ...baseDiag,
+          latencyMs,
+          contentChars: 0,
+          category,
+          outcome: "error",
+          error: message.slice(0, 300),
+        });
+        throw taggedError(category, failureMessage, {
+          retryable: category === "provider_error",
+          fatal: brokerFatal.fatal === true,
+        });
       }
-      const content = response.content;
-      const text = responseText(content);
-      try {
-        return parseImplementation(EXTRACTORS.object(text));
-      } catch (error) {
-        const failure = new Error(`implementation invalid: ${(error as Error).message}`) as Error & { excerpt?: string };
+      const latencyMs = Date.now() - startedAt;
+      const text = responseText(response.content);
+      const finishReason = extractFinishReason(response);
+      const servedModel = servedModelOf(response);
+      const decline = response.decline;
+      const refusal = decline
+        ? `${decline.kind ?? "decline"}${decline.providerReason ? `:${decline.providerReason}` : ""}`
+        : undefined;
+      const diagBase = {
+        ...baseDiag,
+        latencyMs,
+        contentChars: text.length,
+        ...(finishReason ? { finishReason } : {}),
+        ...(servedModel ? { servedModel } : {}),
+        ...(refusal ? { refusal } : {}),
+      };
+      const failWith = async (
+        category: ImplementOutcomeCategory,
+        message: string,
+        failOptions: { retryable?: boolean; excerpt?: boolean; extra?: Partial<ImplementCallDiagnostic> } = {},
+      ): Promise<never> => {
+        await options.onImplementCall?.({
+          ...diagBase,
+          ...failOptions.extra,
+          category,
+          outcome: "error",
+          error: message.slice(0, 300),
+        });
+        const failure = taggedError(category, message, { retryable: failOptions.retryable }) as TaggedError & { excerpt?: string };
         // Attach the offending model output so the single repair attempt can
         // show the model what it actually emitted instead of retrying blind.
-        if (text.trim()) failure.excerpt = text;
+        if (failOptions.excerpt && text.trim()) failure.excerpt = text;
         throw failure;
+      };
+      if (decline) {
+        return failWith("refusal", `implementation refusal: provider declined (${refusal ?? "decline"}, chars=${text.length})`, {
+          retryable: false,
+          extra: { refusal },
+        });
+      }
+      if (!text.trim()) {
+        const truncated = isTruncated(finishReason, response);
+        return failWith(
+          truncated ? "truncated" : "empty",
+          `${truncated ? "implementation truncated" : "implementation empty response"}: model returned no content (finish_reason=${finishReason ?? "unknown"}, chars=0)`,
+          { retryable: true },
+        );
+      }
+      let rawObject: unknown;
+      try {
+        rawObject = EXTRACTORS.object(text);
+      } catch (error) {
+        const reason = (error as Error).message;
+        if (isTruncated(finishReason, response)) {
+          return failWith(
+            "truncated",
+            `implementation truncated: ${reason} (finish_reason=${finishReason ?? "unknown"}, chars=${text.length})`,
+            { retryable: true, excerpt: true },
+          );
+        }
+        return failWith(
+          "invalid_json",
+          `implementation invalid JSON: ${reason} (finish_reason=${finishReason ?? "unknown"}, chars=${text.length})`,
+          { retryable: true, excerpt: true },
+        );
+      }
+      try {
+        const draft = parseImplementation(rawObject);
+        await options.onImplementCall?.({
+          ...diagBase,
+          category: "success",
+          outcome: "success",
+          patchChars: draft.patch.length,
+        });
+        return draft;
+      } catch (error) {
+        const reason = (error as Error).message;
+        const isPatchShape = /not a unified diff|exceeds 200000/.test(reason);
+        return failWith(
+          isPatchShape ? "invalid_patch" : "invalid_schema",
+          `implementation invalid ${isPatchShape ? "patch" : "schema"}: ${reason} (chars=${text.length})`,
+          { retryable: true, excerpt: true },
+        );
       }
     },
   };
