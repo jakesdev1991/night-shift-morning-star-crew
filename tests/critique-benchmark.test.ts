@@ -158,6 +158,31 @@ test("benchmark harness: oracle, noisy, silent and flaky arms measured through t
   }
 });
 
+test("benchmark quarantine: two critic failures per case do not zero case metrics", async () => {
+  const forge = Forge.open(repoRoot, { store: CodebaseStore.openInMemory() });
+  try {
+    await forge.index({ commit: "cal-test" });
+    const ctx: ArmCtx = { contexts: [] };
+    const halfFlaky = scriptedArm("half-flaky", "scripted", (critic, _spec, base) => {
+      if ((critic === "performance" || critic === "simplicity") && base.verdict === "challenge") {
+        throw new Error("simulated provider failure (HTTP 503)");
+      }
+      return base;
+    }, ctx, 2);
+    const run = await runReviewerBenchmark({ dataset: dataset.dataset, cases: dataset.cases, repoRoot, forge, arms: [halfFlaky], commit: "cal-test" });
+    const arm = run.arms[0];
+    // Per case: 2 failed critics (8 expected -> 6 received); surviving critics still report the truths.
+    assert.ok(arm.cases.every((c) => c.critiqueFailures === 2 && c.critiquesReceived === 6), JSON.stringify(arm.cases.map((c) => ({ f: c.critiqueFailures, r: c.critiquesReceived, e: c.error }))));
+    assert.ok(arm.cases.every((c) => c.error === undefined), "quarantined partial failures still produce case metrics");
+    assert.deepEqual({ tp: arm.aggregate.truePositives, fp: arm.aggregate.falsePositives, fn: arm.aggregate.falseNegatives }, { tp: 3, fp: 0, fn: 0 });
+    assert.equal(arm.aggregate.recall, 1);
+    assert.equal(arm.aggregate.quorumCompletion, 0.75);
+    assert.equal(arm.aggregate.schemaValidity, 0.75);
+  } finally {
+    forge.close();
+  }
+});
+
 test("matching normalizes keywords, requires the labelled file, and dedupes duplicate findings across critics", () => {
   const mk = (critic: string, description: string, citations: string[]): CritiqueFinding => ({
     id: "", description, sourceCritic: critic as never, source: "explicit", type: "reliability",

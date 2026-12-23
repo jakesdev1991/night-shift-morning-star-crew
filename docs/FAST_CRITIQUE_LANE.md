@@ -292,6 +292,99 @@ concurrency 2, maxOutputTokens 1536, `runs/calibration/heretic-q5km-c1-*.json`):
   sufficient evidence for promotion; larger labelled sets and a stronger
   local reviewer (or constrained decoding) are needed before re-running.
 
+## PR6b — strict JSON-schema enforcement, critic-failure quarantine, Qwen3.5-2B-Heretic on Radeon 890M
+
+Implemented on top of PR6 (this branch):
+
+- `src/lab/critique-schema.ts` — flat strict JSON schema (no `$ref/$defs`)
+  matching the parseCritique contract: verdict enum support|challenge|reject,
+  required weaknesses/missingConsiderations/citations/suggestedVerification/
+  confidence [0,1]/speculative/findings, finding type enum
+  design|performance|reliability|simplicity|security|other,
+  additionalProperties:false at both levels. `buildCritiqueResponseFormat({
+  allowedCitations })` injects a sorted, sanitized enum of
+  repository-relative file paths into critique-level and finding-level
+  citation items, so llama.cpp GBNF constrained decoding cannot emit a
+  citation outside the case repository. Empty/unsafe-only lists fall back to
+  plain string citations.
+- `src/routing/local-openai.ts` — `LocalProviderOptions.responseFormat`
+  override sent verbatim as `response_format` (default `{type:"json_object"}`
+  when jsonMode, omitted when jsonMode false).
+- `src/lab/brokered-evolution.ts` — `localResponseFormat` option passed to the
+  local provider, so every critique call on the local backend carries the
+  strict schema.
+- `runs/reviewer-calibration-benchmark.ts` — builds the schema enum from the
+  case repo files (`collectRepositoryFiles`) and applies it to all local arms.
+  `runs/critique-concurrency-bench.ts` — `NIGHT_SHIFT_BENCH_SCHEMA=1` enables
+  the same schema built from repository files.
+- `src/lab/critique-benchmark.ts` — single-critic failure quarantine: the
+  benchmark runs cases with `minCritiquesPerProposal: 1` so one or two failed
+  critics no longer zero out case-level metrics; `quorumCompletion`
+  (received/expected), `schemaValidity` and `critiqueFailures` are still
+  measured and the promotion gate still requires quorum >= 0.95. Production
+  missions keep the 3/4 quorum gate unchanged. New test: 2 failed critics per
+  case -> 6/8 received, quorumCompletion 0.75, schemaValidity 0.75, recall
+  still 1.0 (metrics computed from surviving critics).
+
+Server + model (measured):
+
+- llama.cpp rebuilt at commit 20ec61b with `-DGGML_VULKAN=ON` (CPU build
+  retained separately): `~/src/llama.cpp/build-vulkan/bin/llama-server`.
+- Model: `Abiray/Qwen3.5-2B-heretic-GGUF` file
+  `Qwen3.5-2B-heretic-Q6_K.gguf`
+  (1,556,390,272 bytes,
+  sha256 `ab648f353629cf028600f06eada05a867658666f52b490fa8a15bda67f424557`).
+- Device: `Vulkan0: AMD Radeon 890M Graphics (RADV GFX1150) (17923 MiB)`.
+  The server process holds `/dev/dri/renderD128` open; a 400-token probe
+  generated at ~37 tok/s (prompt ~142 tok/s).
+- Launch (port 8181 because 8080 is Skyvern on this host):
+
+      ~/src/llama.cpp/build-vulkan/bin/llama-server \
+        -m /home/jake/models/Qwen3.5-2B-heretic-Q6_K.gguf \
+        -a qwen3.5-2b-heretic-q6_k --no-mmproj \
+        --host 127.0.0.1 --port 8181 --device Vulkan0 \
+        -ngl 99 -fa on -np 4 -c 32768 -kvu --cache-reuse 256 -cb \
+        --temp 0.15 --top-p 0.9 --min-p 0.05 --repeat-penalty 1.05 \
+        --no-ui --reasoning off
+
+  Server log: `kv_unified = 'true'`, `n_slots = 4`,
+  `n_ctx_slot = 32768`, prompt sharing between slots enabled.
+  `--cache-reuse 256` is explicitly reported as "not supported by this
+  context, it will be disabled" by this llama.cpp context (honest note — the
+  unified KV cache + slot prompt sharing are active instead).
+- Runtime check: OK (modelListed, completion, loopback-only ss binding,
+  modelFile sha256 verified).
+
+Live calibration result (record
+`runs/calibration/heretic-2b-q6k-c4-gpu-2026-12-22T23-07-44-549Z.json`,
+concurrency 4, maxOutputTokens 1536, strict schema with 3-file citation enum):
+
+- quorumCompletion 1.0 (8/8 critiques per case), schemaValidity 1.0,
+  critiqueFailures 0, errors [], verdictAccuracy 1.0, recall 1.0
+  (TP 3, FN 0), **precision 0.0385, falsePositiveRate 0.9615 (75 false
+  positives)**.
+- Promotion decision: HOLD (precision 0.0385 < 0.6, FPR 0.9615 > 0.25).
+  Schema enforcement eliminated the schema/citation error class and the
+  quarantine preserved full case metrics, but the 2B model over-reports
+  dozens of irrelevant findings per critique. Because the enum forces every
+  citation to a real repository file, those findings classify as SUPPORTED
+  at the evidence layer — the benchmark's labelled false-positive count is
+  what exposes them. Default critique route stays on the primary model.
+- First 2B run (before explicit `--device Vulkan0`, record
+  `heretic-2b-q6k-c4-2026-12-22T23-01-44-697Z.json`): quorum 1.0, schema 1.0,
+  verdictAccuracy 0.875, precision 0.04 (72 FP) — same conclusion.
+
+20-critique concurrency benchmark with schema (`NIGHT_SHIFT_BENCH_SCHEMA=1`,
+concurrency 4, repo citation enum 190 files; record
+`runs/critique-concurrency-bench-2b-schema-2026-12-22.json`):
+
+- 20/20 ok, 0 failed, 0 timeouts, **20 provider calls (zero repairs)**,
+  max simultaneous HTTP 4, cycle 134,219 ms (p50 25.4 s, p95 28.9 s per
+  critique), completion tokens 11,660 (avg ~583/critique), broker USD 0,
+  open reservations 0. Schema enforcement made the lane zero-error; the
+  remaining cost is verbosity (~580 completion tokens per critique), so a
+  tighter output contract or smaller output cap would cut cycle time.
+
 ## Live concurrency benchmark (PR4, 2026-12-22, measured)
 
 Runner: `runs/critique-concurrency-bench.ts` against the local Heretic server

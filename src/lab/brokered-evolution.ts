@@ -255,6 +255,12 @@ export function createBrokeredEvolution(options: {
   onLocalCall?: (metric: LocalCallMetric & { stage: RouteStage }) => void | Promise<void>;
   /** Test seam for the local endpoint; production uses global fetch. */
   localFetch?: typeof fetch;
+  /**
+   * Optional strict structured-output payload sent as response_format on the
+   * local critique backend (e.g. buildCritiqueResponseFormat({ allowedCitations })).
+   * Defaults to { type: "json_object" } when route.local.jsonMode is enabled.
+   */
+  localResponseFormat?: Record<string, unknown>;
   /** Hard per-role / per-stage dispatch caps. Defaults to DEFAULT_DISPATCH_CAPS. */
   dispatchCaps?: DispatchCaps;
 }): BrokeredEvolution {
@@ -351,6 +357,7 @@ export function createBrokeredEvolution(options: {
         route,
         fetch: options.localFetch,
         onCall: async (metric) => { await options.onLocalCall?.({ ...metric, stage }); },
+        ...(options.localResponseFormat ? { responseFormat: options.localResponseFormat } : {}),
       });
     } else {
       raw = provider;

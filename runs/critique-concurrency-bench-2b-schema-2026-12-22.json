@@ -1,0 +1,217 @@
+{
+  "stamp": "2026-12-22T23-08-04-187Z",
+  "responseFormat": {
+    "type": "json_schema",
+    "strict": true,
+    "citationEnum": 190
+  },
+  "routesCritique": {
+    "backend": "local",
+    "model": "qwen3.5-2b-heretic-q6_k",
+    "maxOutputTokens": 1024,
+    "local": {
+      "baseUrl": "http://127.0.0.1:8181/v1",
+      "timeoutMs": 90000,
+      "jsonMode": true
+    }
+  },
+  "summaries": [
+    {
+      "concurrency": 4,
+      "totalJobs": 20,
+      "ok": 20,
+      "failed": 0,
+      "timeouts": 0,
+      "aborted": 0,
+      "skipped": 0,
+      "quorumComplete": true,
+      "quorumTarget": 20,
+      "cycleDurationMs": 134219,
+      "maxSimultaneousRequests": 4,
+      "providerCalls": 20,
+      "latencyMs": {
+        "p50": 25418,
+        "p95": 28888,
+        "max": 40771,
+        "mean": 25799.25
+      },
+      "queueMs": {
+        "p50": 1147,
+        "p95": 7076,
+        "max": 17836,
+        "mean": 2744.55
+      },
+      "tokens": {
+        "prompt": 11624,
+        "completion": 11660,
+        "total": 23284,
+        "callsWithUsage": 20
+      }
+    }
+  ],
+  "samplesByConcurrency": {
+    "4": [
+      {
+        "jobId": "proposal-architect:performance",
+        "status": "ok",
+        "durationMs": 22060,
+        "queueMs": 0,
+        "promptTokens": 581,
+        "completionTokens": 631
+      },
+      {
+        "jobId": "proposal-architect:reliability",
+        "status": "ok",
+        "durationMs": 27302,
+        "queueMs": 4367,
+        "promptTokens": 579,
+        "completionTokens": 600
+      },
+      {
+        "jobId": "proposal-architect:simplicity",
+        "status": "ok",
+        "durationMs": 23161,
+        "queueMs": 1147,
+        "promptTokens": 579,
+        "completionTokens": 612
+      },
+      {
+        "jobId": "proposal-architect:adversarial",
+        "status": "ok",
+        "durationMs": 28617,
+        "queueMs": 2419,
+        "promptTokens": 583,
+        "completionTokens": 604
+      },
+      {
+        "jobId": "proposal-performance:architect",
+        "status": "ok",
+        "durationMs": 27163,
+        "queueMs": 6474,
+        "promptTokens": 584,
+        "completionTokens": 468
+      },
+      {
+        "jobId": "proposal-performance:reliability",
+        "status": "ok",
+        "durationMs": 40771,
+        "queueMs": 17836,
+        "promptTokens": 579,
+        "completionTokens": 600
+      },
+      {
+        "jobId": "proposal-performance:simplicity",
+        "status": "ok",
+        "durationMs": 23181,
+        "queueMs": 1167,
+        "promptTokens": 579,
+        "completionTokens": 612
+      },
+      {
+        "jobId": "proposal-performance:adversarial",
+        "status": "ok",
+        "durationMs": 26944,
+        "queueMs": 746,
+        "promptTokens": 583,
+        "completionTokens": 604
+      },
+      {
+        "jobId": "proposal-reliability:architect",
+        "status": "ok",
+        "durationMs": 27765,
+        "queueMs": 7076,
+        "promptTokens": 584,
+        "completionTokens": 468
+      },
+      {
+        "jobId": "proposal-reliability:performance",
+        "status": "ok",
+        "durationMs": 28888,
+        "queueMs": 3473,
+        "promptTokens": 581,
+        "completionTokens": 631
+      },
+      {
+        "jobId": "proposal-reliability:simplicity",
+        "status": "ok",
+        "durationMs": 25827,
+        "queueMs": 3813,
+        "promptTokens": 579,
+        "completionTokens": 612
+      },
+      {
+        "jobId": "proposal-reliability:adversarial",
+        "status": "ok",
+        "durationMs": 22069,
+        "queueMs": 0,
+        "promptTokens": 583,
+        "completionTokens": 604
+      },
+      {
+        "jobId": "proposal-simplicity:architect",
+        "status": "ok",
+        "durationMs": 22014,
+        "queueMs": 1325,
+        "promptTokens": 584,
+        "completionTokens": 468
+      },
+      {
+        "jobId": "proposal-simplicity:performance",
+        "status": "ok",
+        "durationMs": 24989,
+        "queueMs": 0,
+        "promptTokens": 581,
+        "completionTokens": 631
+      },
+      {
+        "jobId": "proposal-simplicity:reliability",
+        "status": "ok",
+        "durationMs": 27969,
+        "queueMs": 5034,
+        "promptTokens": 579,
+        "completionTokens": 600
+      },
+      {
+        "jobId": "proposal-simplicity:adversarial",
+        "status": "ok",
+        "durationMs": 26201,
+        "queueMs": 3,
+        "promptTokens": 583,
+        "completionTokens": 604
+      },
+      {
+        "jobId": "proposal-adversarial:architect",
+        "status": "ok",
+        "durationMs": 20691,
+        "queueMs": 2,
+        "promptTokens": 584,
+        "completionTokens": 468
+      },
+      {
+        "jobId": "proposal-adversarial:performance",
+        "status": "ok",
+        "durationMs": 25418,
+        "queueMs": 3,
+        "promptTokens": 581,
+        "completionTokens": 631
+      },
+      {
+        "jobId": "proposal-adversarial:reliability",
+        "status": "ok",
+        "durationMs": 22939,
+        "queueMs": 4,
+        "promptTokens": 579,
+        "completionTokens": 600
+      },
+      {
+        "jobId": "proposal-adversarial:simplicity",
+        "status": "ok",
+        "durationMs": 22016,
+        "queueMs": 2,
+        "promptTokens": 579,
+        "completionTokens": 612
+      }
+    ]
+  },
+  "bestConcurrency": 4
+}

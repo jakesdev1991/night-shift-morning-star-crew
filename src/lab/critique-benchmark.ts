@@ -269,6 +269,12 @@ async function runCaseForArm(input: {
     maxCandidates: 4,
     critiqueConcurrency: arm.concurrency,
     critiqueTimeoutMs: arm.timeoutMs,
+    // Benchmark mode: quarantine individual critic failures. The production
+    // quorum gate (min 3/4) stays enforced in missions; here a single or
+    // double critic failure must not zero the whole case's metrics. Received
+    // vs expected critiques and critiqueFailures are still measured, and the
+    // promotion gate requires quorumCompletion >= 0.95.
+    minCritiquesPerProposal: 1,
     onEvent: (type) => {
       if (type === "evolution.critique_failed" || type === "evolution.critique_timeout" || type === "evolution.critique_skipped") critiqueFailures += 1;
     },
