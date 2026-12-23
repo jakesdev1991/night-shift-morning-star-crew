@@ -30,9 +30,27 @@ const FINDING_TYPES = new Set<FindingType>(["design", "performance", "reliabilit
 
 const EXTRACTORS = {
   object: (text: string): unknown => {
-    const match = text.match(/\{[\s\S]*\}/);
-    if (!match) throw new Error("no JSON object in model output");
-    return JSON.parse(match[0]);
+    const start = text.indexOf("{");
+    if (start === -1) throw new Error("no JSON object in model output");
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let i = start; i < text.length; i += 1) {
+      const ch = text[i];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === "\\") escaped = true;
+        else if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') inString = true;
+      else if (ch === "{") depth += 1;
+      else if (ch === "}") {
+        depth -= 1;
+        if (depth === 0) return JSON.parse(text.slice(start, i + 1));
+      }
+    }
+    throw new Error("no complete JSON object in model output");
   },
 };
 
