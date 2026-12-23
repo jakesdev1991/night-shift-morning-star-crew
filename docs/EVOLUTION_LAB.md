@@ -98,9 +98,9 @@ required. Do not use model-generated gate assertions as proof.
 5. Every gate evidence string starts with `commit:<sha> diff:<sha256>
    base:<sha>`, so `attemptWinnerMerge` can refuse a merge unless all three
    required gates are `pass` and bind the exact candidate commit and diff
-   hash. The winner merges through `gh pr merge` (head commit is re-checked
-   first); losing candidate PRs are closed with the reason; nothing merges
-   directly to main.
+   hash. The winner's draft PR is marked ready (`gh pr ready`) after the head
+   commit is re-checked, then merged with `gh pr merge`; losing candidate PRs
+   are closed with the reason; nothing merges directly to main.
 
 Sonar analysis is produced by GitHub Actions on the PR (`sonar.yml`); the
 arena verifies the analysis exists for the candidate revision rather than

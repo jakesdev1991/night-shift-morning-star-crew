@@ -397,7 +397,7 @@ test("github PR ops push, open a draft PR verified against the commit, close and
     "pr view": (args) => {
       const fields = args[args.indexOf("--json") + 1];
       if (fields.startsWith("headRefOid")) return { ok: true, exitCode: 0, stdout: JSON.stringify({ headRefOid: head, state: "OPEN" }), stderr: "" };
-      if (fields.startsWith("state,headRefOid")) return { ok: true, exitCode: 0, stdout: JSON.stringify({ state: "OPEN", headRefOid: head, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN" }), stderr: "" };
+      if (fields.startsWith("state,headRefOid")) return { ok: true, exitCode: 0, stdout: JSON.stringify({ state: "OPEN", headRefOid: head, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", isDraft: false }), stderr: "" };
       return { ok: true, exitCode: 0, stdout: JSON.stringify({ state: "MERGED", mergeCommit: { oid: "e".repeat(40) } }), stderr: "" };
     },
     "pr close": () => ({ ok: true, exitCode: 0, stdout: "", stderr: "" }),
@@ -415,6 +415,39 @@ test("github PR ops push, open a draft PR verified against the commit, close and
   const merged = await ops.mergePr({ prNumber: 42, expectedCommit: head });
   assert.equal(merged.mergeCommit, "e".repeat(40));
   await ops.closePr({ prNumber: 42, comment: "not merged" });
+});
+
+test("github merge marks a draft candidate PR ready before merging and fails closed when ready is refused", async () => {
+  const calls: string[][] = [];
+  let readyOk = true;
+  const run: CommandRunner = async (_file, args) => {
+    calls.push(args);
+    if (args[0] === "pr" && args[1] === "view") {
+      const fields = args[args.indexOf("--json") + 1];
+      if (fields.startsWith("state,headRefOid")) {
+        return { ok: true, exitCode: 0, stdout: JSON.stringify({ state: "OPEN", headRefOid: "b".repeat(40), mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", isDraft: true }), stderr: "" };
+      }
+      return { ok: true, exitCode: 0, stdout: JSON.stringify({ state: "MERGED", mergeCommit: { oid: "e".repeat(40) } }), stderr: "" };
+    }
+    if (args[0] === "pr" && args[1] === "ready") {
+      return readyOk ? { ok: true, exitCode: 0, stdout: "", stderr: "" } : { ok: false, exitCode: 1, stdout: "", stderr: "not a draft" };
+    }
+    if (args[0] === "pr" && args[1] === "merge") {
+      return { ok: true, exitCode: 0, stdout: "", stderr: "" };
+    }
+    return { ok: false, exitCode: 1, stdout: "", stderr: "unexpected" };
+  };
+  const ops = createGithubPrOps({ repoRoot: "/tmp", run, env: { HOME: "/home/test" }, ghBin: "/fake/gh", gitBin: "/fake/git" });
+  const merged = await ops.mergePr({ prNumber: 71, expectedCommit: "b".repeat(40) });
+  assert.equal(merged.mergeCommit, "e".repeat(40));
+  const readyIndex = calls.findIndex((args) => args[0] === "pr" && args[1] === "ready");
+  const mergeIndex = calls.findIndex((args) => args[0] === "pr" && args[1] === "merge");
+  assert.ok(readyIndex >= 0 && mergeIndex > readyIndex, "draft PR is marked ready before merge");
+
+  calls.length = 0;
+  readyOk = false;
+  await assert.rejects(() => ops.mergePr({ prNumber: 71, expectedCommit: "b".repeat(40) }), /gh pr ready #71 failed/);
+  assert.ok(!calls.some((args) => args[0] === "pr" && args[1] === "merge"), "merge never runs when ready fails");
 });
 
 test("github merge refuses conflicting PRs and accepts merges that landed despite cleanup errors", async () => {
