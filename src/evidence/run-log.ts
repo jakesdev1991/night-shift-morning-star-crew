@@ -48,7 +48,7 @@ export class RunLog {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
     if (raw !== null && raw.trim()) {
-      const verification = await verifyRunLog(this.path);
+      const verification = verifyRunLogRaw(raw);
       if (!verification.valid) {
         throw new Error(`run log failed integrity check; refusing to append: ${verification.errors.join("; ")}`);
       }
@@ -86,16 +86,20 @@ export interface RunLogVerification { valid: boolean; events: number; errors: st
 
 /** Verify hash-chain integrity of a run log. Does not prove completeness, only integrity of what was written. */
 export async function verifyRunLog(path: string): Promise<RunLogVerification> {
-  const errors: string[] = [];
-  let prev = GENESIS;
-  let seq = 0;
-  let count = 0;
   let raw = "";
   try {
     raw = await readFile(path, "utf8");
   } catch {
     return { valid: false, events: 0, errors: ["run log unreadable or missing"] };
   }
+  return verifyRunLogRaw(raw);
+}
+
+function verifyRunLogRaw(raw: string): RunLogVerification {
+  const errors: string[] = [];
+  let prev = GENESIS;
+  let seq = 0;
+  let count = 0;
   for (const [index, line] of raw.split("\n").entries()) {
     if (!line.trim()) continue;
     count += 1;
