@@ -14,6 +14,8 @@ test("route policy enables only the LiteLLM proxy; direct profiles are disabled"
     "ns-reason-b",
     "ns-implement-fallback-a",
     "ns-implement-fallback-b",
+    "ns-reason-c",
+    "ns-implement-fallback-c",
     "ns-local-critique",
   ]);
   assert.equal(PROVIDER_PROFILES.litellm.enabled, true);
