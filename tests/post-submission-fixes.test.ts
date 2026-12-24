@@ -58,6 +58,53 @@ test("implement timeout earns one fallback attempt on a different model, bounded
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
+test("implement truncated empty answer earns one fallback attempt on a different model, bounded", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ns-fallback-"));
+  try {
+    git(dir, "init", "-q"); git(dir, "config", "user.email", "t@example.invalid"); git(dir, "config", "user.name", "T");
+    await mkdir(join(dir, "src"), { recursive: true });
+    await writeFile(join(dir, "src", "b.ts"), "export const b = 1;\n");
+    git(dir, "add", "src/b.ts"); git(dir, "commit", "-qm", "base");
+    const base = git(dir, "rev-parse", "HEAD").trim();
+    const calls: Array<{ fallback: boolean }> = [];
+    const events: Array<{ type: string; data: Record<string, unknown> }> = [];
+    const patch = ["diff --git a/src/b.ts b/src/b.ts", "--- a/src/b.ts", "+++ b/src/b.ts", "@@ -1 +1 @@", "-export const b = 1;", "+export const b = 2;", ""].join("\n");
+    const deps: EvolutionRoundsDeps = {
+      mission: { kind: "evolution", goal: "improve src/b.ts", baseCommit: base },
+      context: "ctx", repoRoot: dir,
+      onEvent: (type, data) => { events.push({ type, data }); },
+      propose: async (role) => ({ summary: role, changes: [{ path: "src/b.ts", description: "x" }], risks: [], evidenceRefs: ["src/b.ts"] }),
+      critique: async () => ({ weaknesses: [], missingConsiderations: [], citations: ["src/b.ts"], verdict: "challenge" as const }),
+      synthesize: async (proposals) => ({ variants: fourVariants(proposals), originals: proposals }),
+      implement: async (_prompt, _variant, options) => {
+        calls.push({ fallback: options?.fallback === true });
+        if (!options?.fallback) {
+          const err = new Error("implementation truncated: model returned no content (finish_reason=length, chars=0)") as Error & { category?: string; retryable?: boolean };
+          err.category = "truncated"; err.retryable = false;
+          throw err;
+        }
+        return { patch, summary: "fallback ok" };
+      },
+      implementContextFor: async () => "--- src/b.ts ---\nexport const b = 1;\n",
+      evaluate: async (candidate) => ({
+        changedPaths: candidate.changedPaths,
+        scores: { maintainability: 0.5, simplicity: 0.5, impact: 0.5 },
+        gates: [
+          { name: "tests", state: candidate.patch ? "pass" : "fail", evidence: "t" },
+          { name: "sonar", state: candidate.patch ? "pass" : "fail", evidence: "s" },
+          { name: "review", state: candidate.patch ? "pass" : "fail", evidence: "r" },
+        ] as never,
+      }),
+    };
+    const result = await runOmegaEvolution(deps);
+    assert.equal(result.tournament.status, "selected");
+    assert.equal(calls.filter((c) => c.fallback).length, 4, "one fallback per variant");
+    assert.equal(calls.length, 8, "bounded: truncated + fallback per variant");
+    assert.ok(events.some((e) => e.type === "evolution.implement_attempt" && e.data.fallback === true && e.data.ok === true));
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+
 test("multi-file declared implement context includes every declared file complete", async () => {
   const dir = await mkdtemp(join(tmpdir(), "ns-multifile-"));
   try {
