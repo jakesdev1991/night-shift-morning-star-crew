@@ -65,6 +65,7 @@ export type StreamingOutcomeCategory =
   | "provider_error"
   | "partial_disconnect"
   | "output_cap"
+  | "empty_implementation"
   | "cancelled";
 
 /** Categories after which one explicit fallback attempt may be claimed. */
@@ -75,6 +76,7 @@ const FALLBACK_ELIGIBLE: ReadonlySet<StreamingOutcomeCategory> = new Set([
   "ttft_timeout",
   "truncated",
   "output_cap",
+  "empty_implementation",
 ]);
 
 export function isStreamingFallbackEligible(category: StreamingOutcomeCategory): boolean {
@@ -611,6 +613,15 @@ export function createStreamingImplementProvider(options: StreamingImplementOpti
               newline = buffer.indexOf("\n");
             }
             progress("chunk");
+            const maxReasoningCharsWithoutContent = Math.max(2_000, Math.floor(outputCap * 4 * 0.45));
+            if (state.content.length === 0 && state.reasoning.length > maxReasoningCharsWithoutContent) {
+              pendingCategory = "output_cap";
+              controller.abort();
+              throw fail(
+                "output_cap",
+                `streaming implement output_cap: reasoning exceeded ${maxReasoningCharsWithoutContent} chars with zero diff output (correlation=${correlationId})`,
+              );
+            }
             if (state.content.length + state.reasoning.length > maxStreamChars) {
               pendingCategory = "output_cap";
               controller.abort();
@@ -685,7 +696,11 @@ export function createStreamingImplementProvider(options: StreamingImplementOpti
           state.finishReason === "length" ||
           state.finishReason === "max_tokens" ||
           state.finishReason === "max_output_tokens";
-        const category: StreamingOutcomeCategory = truncated ? "truncated" : "complete";
+        const category: StreamingOutcomeCategory = truncated
+          ? "truncated"
+          : state.content.trim() === "" && !state.refusal && state.finishReason !== "content_filter"
+            ? "empty_implementation"
+            : "complete";
         registry.complete(correlationId, category);
         progress("terminal", category);
         const usage: ModelUsage | undefined = state.usage ? { ...state.usage } : undefined;

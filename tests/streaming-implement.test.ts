@@ -611,3 +611,25 @@ test("wiring: partial_disconnect is distinct and not retryable", async () => {
   assert.equal(diagnostics[0].contentChars, "{\"patch\":\"half".length);
   assert.ok(diagnostics[0].contentSha256);
 });
+
+test("reasoning-without-content early abort is output_cap and fallback claim succeeds; empty complete is empty_implementation", async () => {
+  // outputCap 4096 -> cutoff max(2000, floor(4096*4*0.45)) = 7372 chars.
+  const big = provider([{ text: delta({ reasoning_content: "x".repeat(8000) }) }, { text: delta({ content: "SUMMARY: late\n" }, "stop") + DONE }]);
+  await assert.rejects(() => big.p.generate(request()), (e: unknown) => {
+    assert.ok(e instanceof StreamingImplementError);
+    assert.equal(e.category, "output_cap");
+    assert.equal(e.fallbackEligible, true);
+    assert.match(e.message, /reasoning exceeded 7372 chars with zero diff output/);
+    big.registry.claimFallback(e.correlationId);
+    assert.throws(() => big.registry.claimFallback(e.correlationId), /already claimed/);
+    return true;
+  });
+  // finish_reason=stop with zero content must not end "complete" (claimFallback would refuse).
+  const empty = provider([{ text: delta({ reasoning_content: "thought" }) + delta({}, "stop") + DONE }]);
+  const res = await empty.p.generate(request()) as unknown as { content: string; metadata: { outcomeCategory: string; fallbackEligible: boolean; correlationId: string } };
+  assert.equal(res.content, "");
+  assert.equal(res.metadata.outcomeCategory, "empty_implementation");
+  assert.equal(res.metadata.fallbackEligible, true);
+  assert.equal(isStreamingFallbackEligible("empty_implementation"), true);
+  empty.registry.claimFallback(res.metadata.correlationId);
+});
