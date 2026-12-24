@@ -19,7 +19,8 @@ export interface ImplementationDraft {
 export const IMPLEMENT_BRIEF =
   "You are the implementation engineer of the evolution crew. You convert an accepted change variant " +
   "into a minimal, exact unified diff against the base commit. You never invent files or symbols; " +
-  "you answer with a SUMMARY line and a plain unified diff only.";
+  "you answer with a SUMMARY line and a plain unified diff only. Write SUMMARY and the diff immediately; do not analyze step by step. " +
+  "If the full variant is infeasible within the line limit, implement the smallest self-contained subset and say so in SUMMARY instead of declining.";
 
 export { IMPLEMENT_PLAIN_CONTRACT } from "./implement-output.ts";
 import { IMPLEMENT_PLAIN_CONTRACT } from "./implement-output.ts";
@@ -226,14 +227,32 @@ export async function buildImplementContext(options: {
       sections.push(`--- ${path} (unavailable at base commit ${options.baseCommit.slice(0, 8)}) ---`);
       continue;
     }
-    total += content.length;
+    // Large files are sliced to declaration windows (raw lines, exact copy
+    // for diff context) instead of feeding the whole file: full-file context
+    // triggered reasoning spirals live 2026-12-24. Small files stay complete.
+    const SLICE_THRESHOLD = 9_000;
+    let shown = content; let label = "complete file";
+    if (content.length > SLICE_THRESHOLD) {
+      const lines = content.split("\n"); const keep = new Set<number>();
+      lines.forEach((line, i) => {
+        if (/^(export|function|class|interface|type|const|async function)\b/.test(line)) {
+          for (let j = Math.max(0, i - 2); j < Math.min(lines.length, i + 25); j++) keep.add(j);
+        }
+      });
+      for (let j = 0; j < Math.min(40, lines.length); j++) keep.add(j);
+      const idx = [...keep].sort((a, b) => a - b);
+      const parts: string[] = []; let prev = -2;
+      for (const i of idx) { if (i > prev + 1) parts.push(`... [lines ${prev + 2}-${i} omitted] ...`); parts.push(lines[i]); prev = i; }
+      const sliced = parts.join("\n"); if (sliced.length < content.length * 0.8) { shown = sliced; label = `sliced declarations, ${shown.length} of ${content.length} chars`; }
+    }
+    total += shown.length;
     if (total > maxTotalChars) {
-      throw shortfall(total, `complete declared files require ${total} chars, budget is ${maxTotalChars}`);
+      throw shortfall(total, `declared files require ${total} chars, budget is ${maxTotalChars}`);
     }
-    if (content.length > maxCharsPerFile) {
-      throw shortfall(content.length, `${path} is ${content.length} chars, per-file bound is ${maxCharsPerFile}`);
+    if (shown.length > maxCharsPerFile) {
+      throw shortfall(shown.length, `${path} is ${shown.length} chars, per-file bound is ${maxCharsPerFile}`);
     }
-    sections.push(`--- ${path} @ ${options.baseCommit.slice(0, 8)} (complete file) ---`, content);
+    sections.push(`--- ${path} @ ${options.baseCommit.slice(0, 8)} (${label}) ---`, shown);
   }
   return sections.join("\n");
 }
