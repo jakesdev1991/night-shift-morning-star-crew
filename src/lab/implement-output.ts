@@ -94,6 +94,34 @@ export const IMPLEMENT_PLAIN_CONTRACT = [
 
 const HUNK_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 
+/** Deterministic hunk-count recount: models miscount by one live (Laguna
+ * 2026-12-24 declared +31 body +32); context lines are exact, counts are
+ * arithmetic, so rewrite counts from the body. Structure still validated. */
+export function normalizeHunkCounts(patch: string): string {
+  const lines = patch.replace(/\r\n/g, "\n").split("\n");
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const m = HUNK_RE.exec(lines[i]);
+    if (!m) { out.push(lines[i]); continue; }
+    let oldSeen = 0, newSeen = 0, j = i + 1;
+    while (j < lines.length && !lines[j].startsWith("@@") && !lines[j].startsWith("--- ") && !lines[j].startsWith("diff --git ")) {
+      const b = lines[j];
+      if (b.startsWith("\\")) { j++; continue; }
+      if (b.startsWith("+")) newSeen++;
+      else if (b.startsWith("-")) oldSeen++;
+      else if (b.startsWith(" ") || b === "") { if (b === "" && j === lines.length - 1) break; oldSeen++; newSeen++; }
+      else break;
+      j++;
+    }
+    const declaredOld = m[2] === undefined ? 1 : Number(m[2]);
+    const declaredNew = m[4] === undefined ? 1 : Number(m[4]);
+    out.push(declaredOld === oldSeen && declaredNew === newSeen ? lines[i] : `@@ -${m[1]},${oldSeen} +${m[3]},${newSeen} @@${lines[i].slice(m[0].length)}`);
+    for (let k = i + 1; k < j; k++) out.push(lines[k]);
+    i = j - 1;
+  }
+  return out.join("\n");
+}
+
 /** Strict unified-diff parser: validates structure and hunk line counts. */
 export function parseUnifiedDiff(patch: string): { paths: string[]; diagnostics: string[] } {
   const diagnostics: string[] = [];
@@ -200,7 +228,8 @@ export function parseImplementOutput(
   const patch = firstBreak === -1 ? "" : trimmed.slice(firstBreak + 1).trim();
   if (!patch) return fail("EMPTY_IMPLEMENTATION", ["SUMMARY with no diff"]);
   if (patch.length > 200_000) return fail("MALFORMED_DIFF", ["patch exceeds 200000 characters"]);
-  const { paths, diagnostics } = parseUnifiedDiff(patch);
+  const normalized = normalizeHunkCounts(patch);
+  const { paths, diagnostics } = parseUnifiedDiff(normalized);
   if (diagnostics.length) return { ...fail("MALFORMED_DIFF", diagnostics), summary };
   const declared = options.declaredPaths ?? [];
   if (declared.length) {
@@ -210,7 +239,7 @@ export function parseImplementOutput(
         diagnostics: [`patch edits undeclared path(s) ${outside.join(", ")} (declared: ${declared.join(", ")})`] };
     }
   }
-  return { category: "VALID", patch: `${patch}\n`, summary, changedPaths: paths, diagnostics: [] };
+  return { category: "VALID", patch: `${normalized}\n`, summary, changedPaths: paths, diagnostics: normalized === patch ? [] : ["hunk counts recounted deterministically"] };
 }
 
 export interface ImplementEvidence {
