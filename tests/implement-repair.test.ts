@@ -238,7 +238,7 @@ test("bad-then-good through the brokered model: the repair prompt shows the mode
   }
 });
 
-test("timeout on attempt 1 is recorded distinctly and is not retried", async () => {
+test("timeout on attempt 1 is recorded distinctly and earns one fallback attempt", async () => {
   const repo = await gitFixture();
   try {
     let calls = 0;
@@ -247,18 +247,18 @@ test("timeout on attempt 1 is recorded distinctly and is not retried", async () 
       throw new Error("The operation was aborted due to timeout: the model call received nothing for 300000 ms (timeoutMs, the idle limit).");
     });
     const result = await runOmegaEvolution(run.deps);
-    assert.equal(calls, 4, "one call per variant: a provider timeout is never retried");
-    assert.equal(run.prompts.filter((entry) => entry.prompt.includes("previous attempt failed")).length, 0);
+    assert.equal(calls, 8, "timeout plus one fallback attempt per variant, then terminal");
+    assert.equal(run.prompts.filter((entry) => entry.prompt.includes("previous attempt failed")).length, 4);
     for (const candidate of run.candidates) {
       assert.match(candidate.implementationError ?? "", /aborted due to timeout/);
       assert.doesNotMatch(candidate.implementationError ?? "", /JSON|not a unified diff|schema/);
     }
     const attempts = run.events.filter((event) => event.type === "evolution.implement_attempt");
-    assert.equal(attempts.length, 4);
+    assert.equal(attempts.length, 8);
     for (const event of attempts) {
       assert.equal(event.data.ok, false);
       assert.equal(event.data.errorCategory, "timeout");
-      assert.equal(event.data.retryable, false);
+      if (event.data.attempt === 2) assert.equal(event.data.retryable, false);
     }
     assert.equal(result.tournament.status, "blocked");
   } finally {

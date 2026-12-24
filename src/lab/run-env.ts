@@ -1,0 +1,32 @@
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+/**
+ * Load the run env file (default ~/ns6.env, override NIGHT_SHIFT_ENV_FILE)
+ * into process.env without overwriting already-set values, then fail closed
+ * if required keys are still missing. Extension cycles 7-9 on 2026-12-23
+ * died instantly because a watcher relaunch omitted this file; a relaunch
+ * must never start a cycle that cannot call the provider. Values are never
+ * printed or returned.
+ */
+export function loadRunEnvFile(env: NodeJS.ProcessEnv = process.env): string | null {
+  const path = env.NIGHT_SHIFT_ENV_FILE ?? join(homedir(), "ns6.env");
+  if (!existsSync(path)) return null;
+  for (const line of readFileSync(path, "utf8").split(/\r?\n/)) {
+    const m = line.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
+    if (!m) continue;
+    const [, key, raw] = m;
+    if (env[key] === undefined) env[key] = raw.trim().replace(/^["']|["']$/g, "");
+  }
+  return path;
+}
+
+export function requireRunEnv(env: NodeJS.ProcessEnv = process.env): void {
+  loadRunEnvFile(env);
+  const missing = ["NVIDIA_NIM_API_KEY", "OMEGA_MODEL", "OMEGA_MODEL_BASE_URL", "NIGHT_SHIFT_ALLOWED_MODELS"]
+    .filter((key) => !env[key]?.trim());
+  if (missing.length > 0) {
+    throw new Error(`run env incomplete, refusing to start cycle: missing ${missing.join(", ")} (load ~/ns6.env or set NIGHT_SHIFT_ENV_FILE; values are never printed)`);
+  }
+}
