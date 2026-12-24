@@ -241,8 +241,8 @@ export const DEFAULT_ROUTES: RouteSet = {
   proposal: { backend: "litellm", model: "ns-reason-a", account: "A", maxOutputTokens: 8192, reason: "reasoning model burns ~4000 reasoning tokens before answering; smaller caps truncate or force declines", pricing: SUPER_PRICING },
   critique: { backend: "litellm", model: "ns-reason-a", account: "A", maxOutputTokens: 8192, reason: "reasoning model: 4096 still truncated critiques live 2026-12-22 (unterminated JSON, length)", pricing: SUPER_PRICING },
   synthesis: { backend: "litellm", model: "ns-reason-a", account: "A", maxOutputTokens: 16384, reason: "synthesis JSON truncated at 2048 and 8192 ended with length and zero visible content live 2026-12-23; reasoning needs headroom", pricing: SUPER_PRICING },
-  implement: { backend: "litellm", model: "ns-implement-a", account: "A", maxOutputTokens: 8192, reason: "non-thinking direct-code model: Laguna XS probed live 2026-12-24, 4.9s, zero reasoning chars, clean diff; reasoning lanes burned 22k chars with zero content", pricing: CODE_PRICING },
-  implementFallback: { backend: "litellm", model: "ns-implement-fallback-a", account: "A", maxOutputTokens: 8192, reason: "Qwen4 direct-code fallback, same pool, priced, broker-metered; probed live 2026-12-24 with small reasoning overhead", pricing: CODE_PRICING },
+  implement: { backend: "litellm", model: "ns-implement-a", account: "A", maxOutputTokens: 8192, reason: "direct-code model: Qwen4 probed live 2026-12-24, small reasoning overhead, clean diff; Laguna queue stalled >10min live, reasoning lanes burned 22k chars zero content", pricing: CODE_PRICING },
+  implementFallback: { backend: "litellm", model: "ns-implement-fallback-a", account: "A", maxOutputTokens: 8192, reason: "Laguna XS non-thinking fallback, same pool, priced, broker-metered; probed live 2026-12-24 zero reasoning clean diff", pricing: CODE_PRICING },
 };
 
 /** Load routes from env JSON, falling back to defaults. Fails closed on malformed JSON. */
