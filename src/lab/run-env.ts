@@ -11,8 +11,9 @@ import { join } from "node:path";
  * printed or returned.
  */
 export function loadRunEnvFile(env: NodeJS.ProcessEnv = process.env): string | null {
-  const path = env.NIGHT_SHIFT_ENV_FILE ?? join(homedir(), "ns6.env");
-  if (!existsSync(path)) return null;
+  const candidates = env.NIGHT_SHIFT_ENV_FILE ? [env.NIGHT_SHIFT_ENV_FILE] : [join(homedir(), "ns6.env"), join(homedir(), ".hermes", "cache", "scratch", "ns6.env")];
+  const path = candidates.find((candidate) => existsSync(candidate));
+  if (!path) return null;
   for (const line of readFileSync(path, "utf8").split(/\r?\n/)) {
     const m = line.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
     if (!m) continue;
