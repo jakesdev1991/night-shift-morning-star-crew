@@ -8,7 +8,7 @@ import { mkdtempSync } from "node:fs"; import { tmpdir } from "node:os"; import 
 test("candidate env never carries provider secrets", () => {
   const env = candidateCheckEnv({ PATH: "/usr/bin", NVIDIA_NIM_API_KEY: "planted-secret", SONAR_TOKEN: "x" });
   assert.equal(env.NVIDIA_NIM_API_KEY, undefined); assert.equal(env.SONAR_TOKEN, undefined);
-  assert.equal(env.PATH, "/usr/bin"); assert.equal(env.HOME, "/tmp");
+  assert.equal(env.PATH, "/usr/bin"); assert.equal(env.HOME, "/nonexistent");
 });
 test("sandbox unshares pid and net namespaces", () => {
   const dir = mkdtempSync(join(tmpdir(), "ns-sbx-"));

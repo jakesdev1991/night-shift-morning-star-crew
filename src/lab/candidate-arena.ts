@@ -110,7 +110,7 @@ export function buildCandidatePrBody(options: {
 /** Default real check runner: typecheck then tests with the absolute npm binary. */
 /** Env allowlist for untrusted candidate code: never provider credentials. */
 export function candidateCheckEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  const out: NodeJS.ProcessEnv = { HOME: "/tmp", TMPDIR: "/tmp", CI: "1", npm_config_cache: "/tmp/.npm" };
+  const out: NodeJS.ProcessEnv = { HOME: "/nonexistent", CI: "1", npm_config_cache: ".npm-cache" };
   for (const key of ["PATH", "LANG", "LC_ALL", "TERM"]) if (env[key] !== undefined) out[key] = env[key];
   return out;
 }
