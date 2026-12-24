@@ -73,6 +73,7 @@ export function createSandboxedTirionExecutor(options: {
     const homeDir = join(worktree, ".night-shift-tirion-home");
     try {
       const result = await runMeteredTirion({
+        stage: "implement",
         broker: options.broker,
         cwd: worktree,
         prompt,

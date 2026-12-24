@@ -5,9 +5,8 @@ import { createBrokeredEvolution } from "../src/lab/brokered-evolution.ts";
 function evolutionWith(output: string) {
   return createBrokeredEvolution({
     broker: null as never,
-    provider: { id: "fake" } as never,
+    litellmTransport: { id: "fake" } as never,
     cwd: ".",
-    directModel: "nvidia/nemotron-3.5-super-vl-120b-a12b",
     runAgent: async () => output,
   });
 }
@@ -63,9 +62,8 @@ test("strict validation still rejects an invalid first object instead of using a
   let calls = 0;
   const evo = createBrokeredEvolution({
     broker: null as never,
-    provider: { id: "fake" } as never,
+    litellmTransport: { id: "fake" } as never,
     cwd: ".",
-    directModel: "nvidia/nemotron-3.5-super-vl-120b-a12b",
     runAgent: async () => {
       calls += 1;
       if (calls === 1) {

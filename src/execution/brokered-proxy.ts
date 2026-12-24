@@ -43,7 +43,7 @@ export interface ProxyRequestRecord {
 
 export interface BrokeredProxyOptions {
   broker: SafetyBroker;
-  /** Upstream OpenAI-compatible base URL, e.g. https://integrate.api.nvidia.com/v1 */
+  /** Upstream OpenAI-compatible base URL — in production the LiteLLM proxy (LITELLM_BASE_URL + /v1); loopback only for tests. */
   upstreamBaseUrl: string;
   /** The one model this proxy will forward. Requests naming another model are refused. */
   model: string;

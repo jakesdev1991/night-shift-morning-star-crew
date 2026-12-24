@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import {
   createOmega,
   echoModel,
-  gatewayModel,
   type ModelProvider,
   type OmegaApp,
   type RunOutput,
@@ -15,7 +14,9 @@ import { brokeredProvider } from "./brokered-provider.ts";
 import type { SafetyBroker } from "../safety/broker.ts";
 import { CheckpointStore } from "../persistence/checkpoints.ts";
 import { EventLog } from "../reporting/events.ts";
-import { isContestApprovedNimModel } from "./provider-policy.ts";
+import { isApprovedLiteLLMAlias } from "./provider-policy.ts";
+import { createLiteLLMProvider, requireLiteLLMEnv } from "../routing/litellm.ts";
+import { ALIAS_ACCOUNTS, DEFAULT_ROUTES } from "../routing/model-routing.ts";
 
 /**
  * Omega crew wiring. Agents are real `agent()` definitions run on
@@ -44,37 +45,35 @@ export function firstByteTimeoutMs(env: NodeJS.ProcessEnv): string {
   return raw && /^\d+$/.test(raw) ? raw : DEFAULT_FIRST_BYTE_TIMEOUT_MS;
 }
 
-/** NVIDIA NIM only. The model must be explicitly listed in NIGHT_SHIFT_ALLOWED_MODELS. */
-export function createGatewayProvider(env: NodeJS.ProcessEnv = process.env): ModelProvider {
-  let endpoint: URL;
-  try { endpoint = new URL(env.OMEGA_MODEL_BASE_URL ?? ""); } catch {
-    throw new Error("production provider must use https://integrate.api.nvidia.com/v1");
+/**
+ * The crew's production provider: a LiteLLM proxy alias, broker-wrapped by
+ * createCrewApp before any agent sees it. Direct provider dispatch was
+ * removed 2026-12-24; construction runs the fail-closed LiteLLM preflight
+ * (LITELLM_BASE_URL + LITELLM_API_KEY + lint-clean proxy config).
+ * NIGHT_SHIFT_CREW_MODEL may select another approved alias.
+ */
+export function createLiteLLMCrewProvider(env: NodeJS.ProcessEnv = process.env): ModelProvider {
+  const { baseUrl } = requireLiteLLMEnv(env);
+  const alias = env.NIGHT_SHIFT_CREW_MODEL?.trim() || DEFAULT_ROUTES.proposal.model;
+  if (!isApprovedLiteLLMAlias(alias)) {
+    throw new Error(`NIGHT_SHIFT_CREW_MODEL must be an approved LiteLLM alias, got ${alias}`);
   }
-  if (endpoint.origin !== "https://integrate.api.nvidia.com" || endpoint.pathname.replace(/\/$/, "") !== "/v1") {
-    throw new Error("production provider must use https://integrate.api.nvidia.com/v1");
-  }
-  const model = env.OMEGA_MODEL?.trim();
-  const allowedModels = (env.NIGHT_SHIFT_ALLOWED_MODELS ?? "").split(",").map((item) => item.trim()).filter(Boolean);
-  if (!model || !isContestApprovedNimModel(model) || !allowedModels.includes(model)) {
-    throw new Error("OMEGA_MODEL must be contest-approved and exactly match an entry in NIGHT_SHIFT_ALLOWED_MODELS");
-  }
-  const apiKey = env.NVIDIA_NIM_API_KEY;
-  if (!apiKey) throw new Error("NVIDIA_NIM_API_KEY is required (value is never logged)");
-  const providerEnv: NodeJS.ProcessEnv = {
-    ...env,
-    OMEGA_MODEL_PROVIDER_ID: "nvidia-nim",
-    OMEGA_MODEL: model,
-    OMEGA_MODEL_BASE_URL: endpoint.toString().replace(/\/$/, ""),
-    OMEGA_MODEL_FIRST_BYTE_TIMEOUT_MS: firstByteTimeoutMs(env),
-    OMEGA_MODEL_API_KEY: apiKey,
-  };
   // The stall guard resolves OMEGA_MODEL_FIRST_BYTE_TIMEOUT_MS from
-  // process.env only, not from providerEnv (proven live 2026-12-22:
-  // providerEnv carried 240000 and the call still stalled at 60s), and
-  // OmegaGatewayModelOptions has no typed firstByteTimeoutMs field.
-  // Setting process.env is the documented mechanism that reaches it.
+  // process.env only (proven live 2026-12-22); reasoning models routinely
+  // exceed the 60s default first-byte limit.
   process.env.OMEGA_MODEL_FIRST_BYTE_TIMEOUT_MS = firstByteTimeoutMs(env);
-  return gatewayModel({ env: providerEnv });
+  return createLiteLLMProvider({
+    baseUrl,
+    env,
+    route: {
+      backend: "litellm",
+      model: alias,
+      account: ALIAS_ACCOUNTS[alias] ?? "default",
+      maxOutputTokens: DEFAULT_ROUTES.proposal.maxOutputTokens,
+      reason: "crew provider alias",
+      pricing: DEFAULT_ROUTES.proposal.pricing,
+    },
+  });
 }
 
 export interface CrewRunResult {

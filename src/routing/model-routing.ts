@@ -1,50 +1,60 @@
 /**
  * Stage routing for the Morning Star evolution engine.
  *
- * Omega decides the work, SafetyBroker decides whether and whether it is
- * affordable, this module decides which backend serves a stage — never
- * whether the call is allowed (that is always the broker's call).
+ * Definitive router (Jacob order 2026-12-24): every model dispatch —
+ * proposal, critique, synthesis, implement, and the explicit implement
+ * fallback — goes through the LiteLLM proxy, and every dispatch is wrapped
+ * by the SafetyBroker (reservations, caps, pricing) before it can reach the
+ * proxy. There is no direct-provider backend and no direct local backend:
+ * a local model is reachable only as a LiteLLM alias (ns-local-critique)
+ * whose upstream is the loopback llama.cpp server, so it is broker-metered
+ * at explicit zero USD like every other lane. Route tables naming
+ * backend "direct" or "local" are rejected, fail-closed.
  *
  * Hard rules enforced here, regardless of configuration:
- *  - No implicit fallback chains. A route names exactly one model on one
- *    backend/account pool. The single exception is the explicit
- *    implementFallback route: same account pool, priced, broker-metered,
- *    used once after an implement timeout (cycles 6/10, 2026-12-23).
+ *  - backend is always "litellm". No exceptions in the route table.
+ *  - No implicit fallback chains. A route names exactly one alias on one
+ *    account pool. The single exception is the explicit implementFallback
+ *    route: same account pool, priced, broker-metered, used once after an
+ *    implement timeout (cycles 6/10, 2026-12-23).
  *  - No invisible retries. Retry behavior of the proxy is linted separately
- *    (see litellm-config.ts). This module rejects any route that smuggles
+ *    (see litellm.ts). This module rejects any route that smuggles
  *    retry/fallback keys into its config.
  *  - Output token caps are mandatory and conservative.
+ *  - Pricing is mandatory per route (explicit, or a NIM_MODEL_PRICING entry
+ *    for the named model). The broker never guesses a rate.
  */
 
 export type RouteStage = "proposal" | "critique" | "synthesis";
-export type RouteBackend = "direct" | "litellm" | "local";
-/** NVIDIA account pools. Routing must never cross pools implicitly. */
+/** The only dispatch backend. Direct and local backends were removed 2026-12-24. */
+export type RouteBackend = "litellm";
+/** NVIDIA account pools behind the proxy. Routing must never cross pools implicitly. */
 export type AccountPool = "A" | "B" | "default";
 
-/** Registered alias → account pool. LiteLLM aliases must be registered here to claim a pool. */
+/** Registered LiteLLM alias → account pool. Aliases must be registered here to claim a pool. */
 export const ALIAS_ACCOUNTS: Record<string, AccountPool> = {
   "ns-reason-a": "A",
   "ns-reason-b": "B",
+  "ns-implement-fallback-a": "A",
+  "ns-implement-fallback-b": "B",
+  // Local llama.cpp critique model, served only as a proxy alias (zero USD).
+  "ns-local-critique": "default",
 };
 
 export interface RoutePolicy {
   backend: RouteBackend;
+  /** LiteLLM model alias (model_name in the proxy config), never a raw vendor model id. */
   model: string;
   account: AccountPool;
   maxOutputTokens: number;
   reason: string;
   /**
-   * Explicit per-token pricing for models absent from NIM_MODEL_PRICING.
-   * Required for any model the broker cannot price — routing never silently
-   * falls back to a default rate.
+   * Explicit per-token pricing for aliases absent from NIM_MODEL_PRICING.
+   * Required for any alias the broker cannot price — routing never silently
+   * falls back to a default rate. The local critique alias carries explicit
+   * zero pricing; local compute is not an API invoice.
    */
   pricing?: { inputUsdPerToken: number; outputUsdPerToken: number; reasoningUsdPerToken?: number };
-  /**
-   * Local loopback OpenAI-compatible endpoint (required when backend === "local").
-   * Loopback-only, exact model pinning, zero monetary pricing, no tool calls,
-   * no fallback. Local compute is tracked as compute metrics, not USD.
-   */
-  local?: { baseUrl: string; timeoutMs?: number; jsonMode?: boolean };
 }
 
 export interface RouteSet {
@@ -77,9 +87,10 @@ interface ParseOptions {
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
 /**
- * Validate and normalize a local inference base URL. Only loopback http(s)
- * endpoints are accepted; credentials, queries, fragments and non-/v1 paths
- * are rejected so a local route can never point at a remote host.
+ * Validate and normalize a loopback base URL. Used by the local critique
+ * runtime health checks (critique-runtime.ts) to verify the llama.cpp
+ * upstream that the ns-local-critique proxy alias points at. It is a
+ * health-check helper only; no dispatch path uses it to call a model.
  */
 export function assertLoopbackBaseUrl(baseUrl: string): string {
   let url: URL;
@@ -114,8 +125,15 @@ function parseRoutePolicy(stage: RouteStage, raw: unknown, options: ParseOptions
   if (forbidden) throw new Error(`route ${stage}: ${forbidden}`);
   const o = raw as Record<string, unknown>;
   const backend = o.backend;
-  if (backend !== "direct" && backend !== "litellm" && backend !== "local") {
-    throw new Error(`route ${stage}: backend must be "direct", "litellm" or "local", got ${String(backend)}`);
+  if (backend !== "litellm") {
+    throw new Error(
+      `route ${stage}: backend must be "litellm", got ${String(backend)} — direct and local backends were removed ` +
+      `(2026-12-24); every stage dispatches through the LiteLLM proxy behind the SafetyBroker, ` +
+      `and a local model is reachable only via the ns-local-critique proxy alias`,
+    );
+  }
+  if (o.local !== undefined) {
+    throw new Error(`route ${stage}: local configuration is not a dispatch lane; use the ns-local-critique LiteLLM alias`);
   }
   const model = o.model;
   if (typeof model !== "string" || !model.trim() || model.length > 200) {
@@ -158,43 +176,15 @@ function parseRoutePolicy(stage: RouteStage, raw: unknown, options: ParseOptions
       ...(p.reasoningUsdPerToken !== undefined ? { reasoningUsdPerToken: num(p.reasoningUsdPerToken, "reasoningUsdPerToken") } : {}),
     };
   }
-  let local: RoutePolicy["local"];
-  if (backend === "local") {
-    if (account !== "default") {
-      throw new Error(`route ${stage}: local backend requires account "default", got ${account}`);
+  // The local critique alias is zero-USD by definition; a priced local lane
+  // would be a billing claim about hardware we own, and an unpriced one
+  // would be an unmetered lane. Both are rejected.
+  if (model.trim() === "ns-local-critique") {
+    if (!pricing || pricing.inputUsdPerToken !== 0 || pricing.outputUsdPerToken !== 0 || (pricing.reasoningUsdPerToken ?? 0) !== 0) {
+      throw new Error(`route ${stage}: ns-local-critique requires explicit zero pricing { inputUsdPerToken: 0, outputUsdPerToken: 0 } (broker-metered at zero USD)`);
     }
-    if (/^nvidia\//i.test(model.trim())) {
-      throw new Error(`route ${stage}: local backend cannot name an nvidia/ model (${model.trim()}); pin the local model alias instead`);
-    }
-    if (o.local === null || typeof o.local !== "object" || Array.isArray(o.local)) {
-      throw new Error(`route ${stage}: local backend requires a local { baseUrl } object`);
-    }
-    const l = o.local as Record<string, unknown>;
-    if (typeof l.baseUrl !== "string") throw new Error(`route ${stage}: local.baseUrl must be a string`);
-    const baseUrl = assertLoopbackBaseUrl(l.baseUrl);
-    let timeoutMs = 120_000;
-    if (l.timeoutMs !== undefined) {
-      if (!Number.isSafeInteger(l.timeoutMs) || (l.timeoutMs as number) < 1000 || (l.timeoutMs as number) > 600_000) {
-        throw new Error(`route ${stage}: local.timeoutMs must be a safe integer in [1000, 600000]`);
-      }
-      timeoutMs = l.timeoutMs as number;
-    }
-    let jsonMode = true;
-    if (l.jsonMode !== undefined) {
-      if (typeof l.jsonMode !== "boolean") throw new Error(`route ${stage}: local.jsonMode must be a boolean`);
-      jsonMode = l.jsonMode;
-    }
-    if (!pricing) {
-      throw new Error(`route ${stage}: local backend requires explicit zero pricing { inputUsdPerToken: 0, outputUsdPerToken: 0 }`);
-    }
-    if (pricing.inputUsdPerToken !== 0 || pricing.outputUsdPerToken !== 0 || (pricing.reasoningUsdPerToken ?? 0) !== 0) {
-      throw new Error(`route ${stage}: local backend pricing must be exactly zero (local inference has no API invoice; compute is tracked separately)`);
-    }
-    local = { baseUrl, timeoutMs, jsonMode };
-  } else if (o.local !== undefined) {
-    throw new Error(`route ${stage}: local configuration is only valid with backend "local"`);
   }
-  return { backend, model: model.trim(), account, maxOutputTokens: maxOutputTokens as number, reason: reason.trim(), ...(pricing ? { pricing } : {}), ...(local ? { local } : {}) };
+  return { backend, model: model.trim(), account, maxOutputTokens: maxOutputTokens as number, reason: reason.trim(), ...(pricing ? { pricing } : {}) };
 }
 
 /** Parse and validate a route table, e.g. from NIGHT_SHIFT_ROUTES. Fails closed on any invalid entry. */
@@ -229,11 +219,18 @@ export function parseRoutes(json: string, options: ParseOptions = {}): RouteSet 
   return out;
 }
 
+// Broker accounting rates for the aliases below, at the sourced market rates
+// documented in src/crew/brokered-provider.ts (NIM_MODEL_PRICING): Nemotron
+// 3.5 Super VL 120B $0.10 in / $0.40 out per M tokens; Lightning 30B
+// $0.025/$0.10. Reasoning tokens priced at the output rate.
+const SUPER_PRICING = { inputUsdPerToken: 0.10e-6, outputUsdPerToken: 0.40e-6, reasoningUsdPerToken: 0.40e-6 };
+const LIGHTNING_PRICING = { inputUsdPerToken: 0.025e-6, outputUsdPerToken: 0.10e-6, reasoningUsdPerToken: 0.10e-6 };
+
 export const DEFAULT_ROUTES: RouteSet = {
-  proposal: { backend: "direct", model: "nvidia/nemotron-3.5-super-vl-120b-a12b", account: "default", maxOutputTokens: 8192, reason: "reasoning model burns ~4000 reasoning tokens before answering; smaller caps truncate or force declines" },
-  critique: { backend: "direct", model: "nvidia/nemotron-3.5-super-vl-120b-a12b", account: "default", maxOutputTokens: 8192, reason: "reasoning model: 4096 still truncated critiques live 2026-12-22 (unterminated JSON, length)" },
-  synthesis: { backend: "direct", model: "nvidia/nemotron-3.5-super-vl-120b-a12b", account: "default", maxOutputTokens: 16384, reason: "synthesis JSON truncated at 2048 and 8192 ended with length and zero visible content live 2026-12-23; reasoning needs headroom" },
-  implementFallback: { backend: "direct", model: "nvidia/nemotron-3.5-lightning-30b-a3b", account: "default", maxOutputTokens: 16384, reason: "implement timeouts killed cycles 6 and 10 on 2026-12-23; one same-pool priced fallback attempt, broker-metered under the same caps" },
+  proposal: { backend: "litellm", model: "ns-reason-a", account: "A", maxOutputTokens: 8192, reason: "reasoning model burns ~4000 reasoning tokens before answering; smaller caps truncate or force declines", pricing: SUPER_PRICING },
+  critique: { backend: "litellm", model: "ns-reason-a", account: "A", maxOutputTokens: 8192, reason: "reasoning model: 4096 still truncated critiques live 2026-12-22 (unterminated JSON, length)", pricing: SUPER_PRICING },
+  synthesis: { backend: "litellm", model: "ns-reason-a", account: "A", maxOutputTokens: 16384, reason: "synthesis JSON truncated at 2048 and 8192 ended with length and zero visible content live 2026-12-23; reasoning needs headroom", pricing: SUPER_PRICING },
+  implementFallback: { backend: "litellm", model: "ns-implement-fallback-a", account: "A", maxOutputTokens: 16384, reason: "implement timeouts killed cycles 6 and 10 on 2026-12-23; one same-pool priced fallback attempt through the proxy, broker-metered under the same caps", pricing: LIGHTNING_PRICING },
 };
 
 /** Load routes from env JSON, falling back to defaults. Fails closed on malformed JSON. */
@@ -243,15 +240,23 @@ export function loadRoutes(env: NodeJS.ProcessEnv = process.env): RouteSet {
 }
 
 /**
- * Runtime guard: every direct-backend route must name exactly the model the
- * direct provider was constructed with. Otherwise the route table would
- * claim one model while the provider silently serves another.
+ * Runtime guard for programmatically constructed route sets (which bypass
+ * parseRoutes): every stage, and the implement fallback when present, must
+ * name the litellm backend. Anything else is a dispatch lane that skips the
+ * proxy and is refused at construction.
  */
-export function assertDirectRoutesMatch(routes: RouteSet, directModel: string): void {
-  for (const stage of ROUTE_STAGES) {
-    const route = routes[stage];
-    if (route.backend === "direct" && route.model !== directModel) {
-      throw new Error(`route ${stage}: direct model mismatch: route names ${route.model}, direct provider is ${directModel}`);
+export function assertAllRoutesLiteLLM(routes: RouteSet): void {
+  const entries: Array<[string, RoutePolicy | undefined]> = [
+    ...ROUTE_STAGES.map((stage) => [stage, routes[stage]] as [string, RoutePolicy]),
+    ["implementFallback", routes.implementFallback],
+  ];
+  for (const [stage, route] of entries) {
+    if (!route) continue;
+    if (route.backend !== "litellm") {
+      throw new Error(
+        `route ${stage}: backend ${String(route.backend)} is not a dispatch lane — all stages route through the LiteLLM proxy ` +
+        `behind the SafetyBroker (direct/local backends removed 2026-12-24)`,
+      );
     }
   }
 }

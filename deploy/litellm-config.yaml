@@ -1,5 +1,12 @@
 # LiteLLM proxy config for the Night Shift crew.
-# The proxy is a ROUTING LAYER ONLY. The SafetyBroker owns spend.
+# DEFINITIVE ROUTER (2026-12-24): this proxy is the ONLY model dispatch path
+# for proposal/critique/synthesis/implement (and Tirion's implement-stage
+# requests, which reach it through the loopback SafetyBroker proxy).
+# The SafetyBroker owns spend; the proxy owns deployment selection only.
+# Launch: litellm --config deploy/litellm-config.yaml --host 127.0.0.1 --port 4000
+# with LITELLM_API_KEY (master key), NVIDIA_NIM_API_KEY_A and
+# NVIDIA_NIM_API_KEY_B set in the proxy process environment. The app process
+# needs only LITELLM_BASE_URL + LITELLM_API_KEY.
 # Rules enforced by lintLitellmProxyConfig (tests/routing.test.ts):
 #   - num_retries must be 0 everywhere
 #   - no fallbacks / default_fallbacks / allowed_fails > 0
@@ -22,6 +29,33 @@ model_list:
       model: openai/nvidia/nemotron-3.5-super-vl-120b-a12b
       api_base: https://integrate.api.nvidia.com/v1
       api_key: os.environ/NVIDIA_NIM_API_KEY_B
+
+  # ---- Implement fallback lanes: explicit, same-pool, broker-metered ----
+  # Used once after an implement timeout (route implementFallback). These are
+  # separate aliases the app selects explicitly; the proxy never falls back.
+  - model_name: ns-implement-fallback-a
+    litellm_params:
+      model: openai/nvidia/nemotron-3.5-lightning-30b-a3b
+      api_base: https://integrate.api.nvidia.com/v1
+      api_key: os.environ/NVIDIA_NIM_API_KEY_A
+  - model_name: ns-implement-fallback-b
+    litellm_params:
+      model: openai/nvidia/nemotron-3.5-lightning-30b-a3b
+      api_base: https://integrate.api.nvidia.com/v1
+      api_key: os.environ/NVIDIA_NIM_API_KEY_B
+
+  # ---- Local critique lane (default OFF) ----
+  # A local llama.cpp model is reachable ONLY as this proxy alias, broker-
+  # metered at explicit zero USD in the route table. To enable: run
+  # llama-server on loopback (e.g. --host 127.0.0.1 --port 8080 -a
+  # qwen3.5-0.8b-unloop-heretic-q5_k_m), set NS_LOCAL_CRITIQUE_API_KEY to any
+  # non-empty value in the proxy environment, uncomment this entry, and set
+  # the critique route to model ns-local-critique with zero pricing.
+  # - model_name: ns-local-critique
+  #   litellm_params:
+  #     model: openai/qwen3.5-0.8b-unloop-heretic-q5_k_m
+  #     api_base: http://127.0.0.1:8080/v1
+  #     api_key: os.environ/NS_LOCAL_CRITIQUE_API_KEY
 
 router_settings:
   num_retries: 0

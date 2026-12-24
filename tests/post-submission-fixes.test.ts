@@ -82,21 +82,38 @@ test("fallback route is same-pool, different model, priced by default", () => {
   assert.equal(DEFAULT_ROUTES.implementFallback!.account, DEFAULT_ROUTES.synthesis.account);
   assert.notEqual(DEFAULT_ROUTES.implementFallback!.model, DEFAULT_ROUTES.synthesis.model);
   const base = {
-    proposal: { backend: "direct", model: "echo", account: "default", maxOutputTokens: 100, reason: "t", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
-    critique: { backend: "direct", model: "echo", account: "default", maxOutputTokens: 100, reason: "t", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
-    synthesis: { backend: "direct", model: "echo", account: "default", maxOutputTokens: 100, reason: "t", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
+    proposal: { backend: "litellm", model: "echo", account: "default", maxOutputTokens: 100, reason: "t", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
+    critique: { backend: "litellm", model: "echo", account: "default", maxOutputTokens: 100, reason: "t", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
+    synthesis: { backend: "litellm", model: "echo", account: "default", maxOutputTokens: 100, reason: "t", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
   };
   assert.throws(() => parseRoutes(JSON.stringify({ ...base, implementFallback: { ...base.synthesis } })), /must differ/);
 });
 
-test("run env fails closed when required keys are missing, loads env file", async () => {
+test("run env fails closed when LiteLLM proxy env is missing, loads env file", async () => {
   const dir = await mkdtemp(join(tmpdir(), "ns-env-"));
   try {
     const envFile = join(dir, "ns6.env");
-    await writeFile(envFile, "NVIDIA_NIM_API_KEY=test-value\nOMEGA_MODEL=m\nOMEGA_MODEL_BASE_URL=https://integrate.api.nvidia.com/v1\nNIGHT_SHIFT_ALLOWED_MODELS=m\n");
+    await writeFile(envFile, [
+      "LITELLM_BASE_URL=http://127.0.0.1:4000",
+      "LITELLM_API_KEY=test-proxy-key",
+      "",
+    ].join("\n"));
     const env: NodeJS.ProcessEnv = { NIGHT_SHIFT_ENV_FILE: envFile };
     requireRunEnv(env);
-    assert.equal(env.OMEGA_MODEL, "m");
-    assert.throws(() => requireRunEnv({ NIGHT_SHIFT_ENV_FILE: join(dir, "missing.env") }), /refusing to start cycle: missing NVIDIA_NIM_API_KEY/);
+    assert.equal(env.LITELLM_BASE_URL, "http://127.0.0.1:4000");
+    assert.throws(
+      () => requireRunEnv({ NIGHT_SHIFT_ENV_FILE: join(dir, "missing.env") }),
+      /refusing to start cycle: LITELLM_BASE_URL is not set/,
+    );
+    // A config path that does not exist also fails closed.
+    assert.throws(
+      () => requireRunEnv({
+        NIGHT_SHIFT_ENV_FILE: join(dir, "missing.env"),
+        LITELLM_BASE_URL: "http://127.0.0.1:4000",
+        LITELLM_API_KEY: "test-proxy-key",
+        LITELLM_CONFIG_PATH: join(dir, "nope.yaml"),
+      }),
+      /proxy config not found/,
+    );
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

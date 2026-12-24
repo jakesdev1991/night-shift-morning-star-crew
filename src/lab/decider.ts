@@ -1,9 +1,10 @@
 import type { SafetyBroker } from "../safety/broker.ts";
 import type { LabResult } from "./tournament.ts";
+import { requireLiteLLMEnv } from "../routing/litellm.ts";
 
 export interface DeciderChoice { candidateId: string; rationale: string; model: string }
 export interface HostedDeciderOptions {
-  /** Full HTTPS chat-completions endpoint for an explicitly approved provider. */
+  /** Chat-completions endpoint of the LiteLLM proxy (https, or loopback http for a local proxy). */
   endpoint: string; model: string; apiKey: string; broker: SafetyBroker;
   reservation: { tokens: number; usd: number }; maxOutputTokens: number;
   fetch?: typeof fetch;
@@ -15,7 +16,8 @@ export class HostedDecider {
   private readonly send: typeof fetch;
   constructor(options: HostedDeciderOptions) {
     const url = new URL(options.endpoint);
-    if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash ||
+    const loopbackHttp = url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+    if ((url.protocol !== "https:" && !loopbackHttp) || url.username || url.password || url.search || url.hash ||
         !options.model.trim() || !options.apiKey.trim() || !Number.isSafeInteger(options.maxOutputTokens) ||
         options.maxOutputTokens < 1 || options.maxOutputTokens > 4096 || !Number.isSafeInteger(options.reservation.tokens) ||
         options.reservation.tokens < options.maxOutputTokens || !Number.isFinite(options.reservation.usd) || options.reservation.usd <= 0) {
@@ -60,14 +62,27 @@ export class HostedDecider {
   }
 }
 
-/** Explicit opt-in helper; secrets are read at runtime, never logged. */
+/**
+ * Explicit opt-in helper. The decider dispatches through the LiteLLM proxy
+ * like every other lane: endpoint and key come from the fail-closed LiteLLM
+ * preflight, DECIDER_MODEL names a proxy alias. Legacy direct-provider
+ * variables (DECIDER_ENDPOINT / DECIDER_API_KEY) are refused, not honored.
+ */
 export function createHostedDeciderFromEnv(options: {
   broker: SafetyBroker; reservation: { tokens: number; usd: number }; maxOutputTokens: number;
   env?: NodeJS.ProcessEnv; fetch?: typeof fetch;
 }): HostedDecider {
   const env = options.env ?? process.env;
-  return new HostedDecider({ endpoint: env.DECIDER_ENDPOINT ?? "", model: env.DECIDER_MODEL ?? "", apiKey: env.DECIDER_API_KEY ?? "",
-    broker: options.broker, reservation: options.reservation, maxOutputTokens: options.maxOutputTokens, fetch: options.fetch });
+  if (env.DECIDER_ENDPOINT?.trim() || env.DECIDER_API_KEY?.trim()) {
+    throw new Error("DECIDER_ENDPOINT/DECIDER_API_KEY are retired: the decider routes through the LiteLLM proxy (LITELLM_BASE_URL + LITELLM_API_KEY, DECIDER_MODEL = proxy alias)");
+  }
+  const { baseUrl } = requireLiteLLMEnv(env);
+  return new HostedDecider({
+    endpoint: `${baseUrl.replace(/\/+$/, "")}/v1/chat/completions`,
+    model: env.DECIDER_MODEL ?? "ns-reason-a",
+    apiKey: env.LITELLM_API_KEY ?? "",
+    broker: options.broker, reservation: options.reservation, maxOutputTokens: options.maxOutputTokens, fetch: options.fetch,
+  });
 }
 
 /** Optional independent deciders; every configured member must return an eligible vote.

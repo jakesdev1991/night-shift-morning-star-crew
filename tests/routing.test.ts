@@ -7,8 +7,8 @@ import { readFileSync } from "node:fs";
 
 const validRoutes = {
   proposal: { backend: "litellm", model: "ns-reason-a", account: "A", maxOutputTokens: 1500, reason: "cheap pool for proposals", pricing: { inputUsdPerToken: 3e-6, outputUsdPerToken: 9e-6 } },
-  critique: { backend: "direct", model: "nvidia/nemotron-3.5-super-vl-120b-a12b", account: "default", maxOutputTokens: 700, reason: "direct for critiques" },
-  synthesis: { backend: "direct", model: "nvidia/nemotron-3.5-super-vl-120b-a12b", account: "default", maxOutputTokens: 2048, reason: "best model for synthesis" },
+  critique: { backend: "litellm", model: "nvidia/nemotron-3.5-super-vl-120b-a12b", account: "default", maxOutputTokens: 700, reason: "direct for critiques" },
+  synthesis: { backend: "litellm", model: "nvidia/nemotron-3.5-super-vl-120b-a12b", account: "default", maxOutputTokens: 2048, reason: "best model for synthesis" },
 };
 
 test("parseRoutes accepts a valid table", () => {
@@ -98,11 +98,10 @@ test("route decisions are reported per stage at construction", () => {
   try {
     createBrokeredEvolution({
       broker: null as never,
-      provider: { id: "fake" } as never,
+      litellmTransport: { id: "fake" } as never,
       cwd: ".",
       runAgent: async () => "{}",
       routes: parseRoutes(JSON.stringify(validRoutes)),
-      directModel: "nvidia/nemotron-3.5-super-vl-120b-a12b",
       litellmBaseUrl: "http://127.0.0.1:4100",
       onRouteDecision: (d) => decisions.push(d),
     });
@@ -113,7 +112,7 @@ test("route decisions are reported per stage at construction", () => {
   assert.deepEqual(decisions.map((d) => d.stage), ["proposal", "critique", "synthesis", "implement"]);
   assert.equal(decisions[0].backend, "litellm");
   assert.equal(decisions[0].model, "ns-reason-a");
-  assert.equal(decisions[1].backend, "direct");
+  assert.equal(decisions[1].backend, "litellm");
   // The implementation stage reuses the synthesis route's backend/model.
   assert.equal(decisions[3].backend, decisions[2].backend);
   assert.equal(decisions[3].model, decisions[2].model);
@@ -132,42 +131,48 @@ test("litellm route without base URL config still constructs against the default
 });
 
 const echoRoutes = {
-  proposal: { backend: "direct", model: "echo", account: "default", maxOutputTokens: 1500, reason: "test double", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
-  critique: { backend: "direct", model: "echo", account: "default", maxOutputTokens: 700, reason: "test double", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
-  synthesis: { backend: "direct", model: "echo", account: "default", maxOutputTokens: 2048, reason: "test double", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
+  proposal: { backend: "litellm", model: "echo", account: "default", maxOutputTokens: 1500, reason: "test double", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
+  critique: { backend: "litellm", model: "echo", account: "default", maxOutputTokens: 700, reason: "test double", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
+  synthesis: { backend: "litellm", model: "echo", account: "default", maxOutputTokens: 2048, reason: "test double", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
 };
 
-test("direct route with model different from the direct provider throws", () => {
+test("direct and local backends are rejected in the route table (definitive router)", () => {
+  for (const backend of ["direct", "local"]) {
+    const bad = structuredClone(validRoutes) as Record<string, Record<string, unknown>>;
+    bad.critique.backend = backend;
+    assert.throws(() => parseRoutes(JSON.stringify(bad)), /backend must be "litellm"/);
+  }
+  // A local block smuggled onto a litellm route is not a dispatch lane either.
+  const smuggled = structuredClone(validRoutes) as Record<string, Record<string, unknown>>;
+  smuggled.critique.local = { baseUrl: "http://127.0.0.1:8080/v1" };
+  assert.throws(() => parseRoutes(JSON.stringify(smuggled)), /ns-local-critique/);
+});
+
+test("programmatically constructed non-litellm routes are refused at construction", () => {
+  const routes = parseRoutes(JSON.stringify(echoRoutes));
+  (routes.critique as { backend: string }).backend = "direct";
   assert.throws(
     () => createBrokeredEvolution({
       broker: null as never,
-      provider: { id: "fake" } as never,
+      litellmTransport: { id: "fake" } as never,
       cwd: ".",
       runAgent: async () => "{}",
-      routes: parseRoutes(JSON.stringify(echoRoutes)),
-      directModel: "some-other-model",
+      routes,
     }),
-    /direct model mismatch/,
+    /not a dispatch lane/,
   );
 });
 
-test("direct routes without a resolvable direct model throw", () => {
-  const saved = process.env.OMEGA_MODEL;
-  delete process.env.OMEGA_MODEL;
-  try {
-    assert.throws(
-      () => createBrokeredEvolution({
-        broker: null as never,
-        provider: { id: "fake" } as never,
-        cwd: ".",
-        runAgent: async () => "{}",
-        routes: parseRoutes(JSON.stringify(echoRoutes)),
-      }),
-      /no direct model is known/,
-    );
-  } finally {
-    if (saved === undefined) delete process.env.OMEGA_MODEL; else process.env.OMEGA_MODEL = saved;
-  }
+test("construction without a transport fails closed when the LiteLLM env is missing", () => {
+  assert.throws(
+    () => createBrokeredEvolution({
+      broker: null as never,
+      cwd: ".",
+      runAgent: async () => "{}",
+      env: {},
+    }),
+    /LiteLLM router preflight failed.*LITELLM_BASE_URL.*LITELLM_API_KEY/,
+  );
 });
 
 test("litellm route without pricing is rejected — broker never guesses", () => {
@@ -176,11 +181,10 @@ test("litellm route without pricing is rejected — broker never guesses", () =>
   assert.throws(
     () => createBrokeredEvolution({
       broker: null as never,
-      provider: { id: "fake" } as never,
+      litellmTransport: { id: "fake" } as never,
       cwd: ".",
       runAgent: async () => "{}",
       routes: parseRoutes(JSON.stringify(noPricing)),
-      directModel: "nvidia/nemotron-3.5-super-vl-120b-a12b",
       litellmBaseUrl: "http://127.0.0.1:4100",
       // pragma: key presence shouldn't matter — pricing must be checked first
     }),
@@ -219,9 +223,8 @@ test("dispatch events are emitted per provider call and carry the route", async 
   const evo = createBrokeredEvolution({
     // pass-through broker: exercises the real provider path without a budget
     broker: { run: async (_e: unknown, fn: () => Promise<{ result: unknown }>) => (await fn()).result } as never,
-    provider: echoModel("echo"),
+    litellmTransport: echoModel("echo"),
     cwd: ".",
-    directModel: "echo",
     routes: parseRoutes(JSON.stringify(echoRoutes)),
     onDispatch: (d) => { events.push(d as unknown as Record<string, unknown>); },
   });
@@ -231,7 +234,7 @@ test("dispatch events are emitted per provider call and carry the route", async 
   assert.ok(attempts.length >= 1, "expected at least one dispatched call");
   for (const e of attempts) {
     assert.equal(e.stage, "proposal");
-    assert.equal(e.backend, "direct");
+    assert.equal(e.backend, "litellm");
     assert.equal(e.model, "echo");
   }
   assert.ok(attempts.every((e, i) => Number(e.seq) === i + 1 || Number(e.seq) >= 1));

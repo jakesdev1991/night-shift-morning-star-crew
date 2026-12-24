@@ -72,9 +72,8 @@ test("brokered evolution parses model JSON strictly", async () => {
   const responses: Record<string, string> = {};
   const evo = createBrokeredEvolution({
     broker: null as never, // injected runAgent bypasses broker use
-    provider: { id: "fake" } as never,
+    litellmTransport: { id: "fake" } as never,
     cwd: ".",
-    directModel: "nvidia/nemotron-3.5-super-vl-120b-a12b",
     runAgent: async (role) => {
       if (role.includes("architect")) return JSON.stringify({ summary: "s", changes: [{ path: "src/b.ts", description: "d" }], risks: [], evidenceRefs: ["src/b.ts"] });
       if (role.includes("performance") || role.includes("reliability") || role.includes("simplicity") || role.includes("adversarial")) {
@@ -91,9 +90,8 @@ test("brokered evolution parses model JSON strictly", async () => {
 
   const bad = createBrokeredEvolution({
     broker: null as never,
-    provider: { id: "fake" } as never,
+    litellmTransport: { id: "fake" } as never,
     cwd: ".",
-    directModel: "nvidia/nemotron-3.5-super-vl-120b-a12b",
     runAgent: async () => "not json at all",
   });
   await assert.rejects(() => bad.propose("architect", "ctx src/b.ts"));
@@ -184,9 +182,8 @@ test("brokered synthesize parses valid model output and preserves originals", as
   ];
   const evo = createBrokeredEvolution({
     broker: null as never,
-    provider: { id: "fake" } as never,
+    litellmTransport: { id: "fake" } as never,
     cwd: ".",
-    directModel: "nvidia/nemotron-3.5-super-vl-120b-a12b",
     runAgent: async () => JSON.stringify({
       variants: [
         { kind: "synthesized", description: "combo", parentProposalIds: ["proposal-architect"], retained: ["a"], discarded: [], combined: ["a"], rationale: "why" },
@@ -210,9 +207,8 @@ test("brokered synthesize parses valid model output and preserves originals", as
 test("brokered synthesize rejects invalid variant kind", async () => {
   const evo = createBrokeredEvolution({
     broker: null as never,
-    provider: { id: "fake" } as never,
+    litellmTransport: { id: "fake" } as never,
     cwd: ".",
-    directModel: "nvidia/nemotron-3.5-super-vl-120b-a12b",
     runAgent: async () => JSON.stringify({
       variants: [{ kind: "bogus", description: "d", parentProposalIds: [], retained: [], discarded: [], combined: [], rationale: "r" }],
     }),
@@ -223,9 +219,8 @@ test("brokered synthesize rejects invalid variant kind", async () => {
 test("brokered critique rejects invalid verdict", async () => {
   const evo = createBrokeredEvolution({
     broker: null as never,
-    provider: { id: "fake" } as never,
+    litellmTransport: { id: "fake" } as never,
     cwd: ".",
-    directModel: "nvidia/nemotron-3.5-super-vl-120b-a12b",
     runAgent: async () => JSON.stringify({ weaknesses: [], missingConsiderations: [], citations: ["src/b.ts"], verdict: "meh" }),
   });
   await assert.rejects(
@@ -237,9 +232,8 @@ test("brokered critique rejects invalid verdict", async () => {
 test("brokered propose rejects missing changes array", async () => {
   const evo = createBrokeredEvolution({
     broker: null as never,
-    provider: { id: "fake" } as never,
+    litellmTransport: { id: "fake" } as never,
     cwd: ".",
-    directModel: "nvidia/nemotron-3.5-super-vl-120b-a12b",
     runAgent: async () => JSON.stringify({ summary: "s" }),
   });
   await assert.rejects(() => evo.propose("architect", "ctx src/b.ts"), /changes/);

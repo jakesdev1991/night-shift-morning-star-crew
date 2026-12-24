@@ -114,10 +114,9 @@ test("synthesis prompt carries compact critiques: classifications present, ledge
   let captured = "";
   const evolution = createBrokeredEvolution({
     broker: new SafetyBroker({ maxTokens: 100_000, maxUsd: 10, maxRpm: 100 }),
-    provider: createEchoProvider(),
+    litellmTransport: createEchoProvider(),
     cwd: process.cwd(),
     routes: DEFAULT_ROUTES,
-    directModel: "nvidia/nemotron-3.5-super-vl-120b-a12b",
     runAgent: async (_role, input) => {
       captured = input;
       const variants = ["standalone", "synthesized", "minimal-risk", "high-impact"].map((kind) => ({

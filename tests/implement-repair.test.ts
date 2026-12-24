@@ -54,9 +54,9 @@ const badAnchorPatch = (): string =>
   ].join("\n");
 
 const echoRoutes = parseRoutes(JSON.stringify({
-  proposal: { backend: "direct", model: "echo", account: "default", maxOutputTokens: 1500, reason: "test double", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
-  critique: { backend: "direct", model: "echo", account: "default", maxOutputTokens: 700, reason: "test double", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
-  synthesis: { backend: "direct", model: "echo", account: "default", maxOutputTokens: 2048, reason: "test double", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
+  proposal: { backend: "litellm", model: "echo", account: "default", maxOutputTokens: 1500, reason: "test double", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
+  critique: { backend: "litellm", model: "echo", account: "default", maxOutputTokens: 700, reason: "test double", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
+  synthesis: { backend: "litellm", model: "echo", account: "default", maxOutputTokens: 2048, reason: "test double", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
 }));
 
 const variant: SynthesisVariant = {
@@ -124,14 +124,13 @@ test("brokered implement attaches the offending model output to the parse error"
   const raw = "I will now change src/b.ts to bump b, here is my plan without any JSON.";
   const evo = createBrokeredEvolution({
     broker: { run: async (_e: unknown, fn: () => Promise<{ result: unknown }>) => (await fn()).result } as never,
-    provider: {
+    litellmTransport: {
       id: "echo",
       supports: ["text"],
       honorsMaxOutputTokens: true,
       generate: async () => ({ content: raw, usage: { totalTokens: 10 } }),
     } as never,
     cwd: ".",
-    directModel: "echo",
     routes: echoRoutes,
   });
   await assert.rejects(
@@ -200,7 +199,7 @@ test("bad-then-good through the brokered model: the repair prompt shows the mode
     const seen: string[] = [];
     const evo = createBrokeredEvolution({
       broker: { run: async (_e: unknown, fn: () => Promise<{ result: unknown }>) => (await fn()).result } as never,
-      provider: {
+      litellmTransport: {
         id: "echo",
         supports: ["text"],
         honorsMaxOutputTokens: true,
@@ -214,7 +213,6 @@ test("bad-then-good through the brokered model: the repair prompt shows the mode
         },
       } as never,
       cwd: ".",
-      directModel: "echo",
       routes: echoRoutes,
     });
     const run = roundsDeps(repo.dir, repo.base, evo.implement);

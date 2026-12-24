@@ -190,7 +190,7 @@ test("adversarial: kill switch blocks new work immediately, no restart needed", 
 });
 
 test("adversarial: tirion cannot spawn without the broker and gets no raw keys", async () => {
-  await assert.rejects(runTirion("fix the thing", process.cwd()), /SafetyBroker/);
+  await assert.rejects(runTirion("fix the thing", process.cwd(), { stage: "implement" }), /SafetyBroker/);
   const scrubbed = scrubEnv({
     PATH: "/usr/bin",
     NVIDIA_API_KEY: "nvapi-secret",

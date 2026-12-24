@@ -50,9 +50,9 @@ const badAnchorPatch = (): string =>
 const refusal = JSON.stringify({ patch: "", summary: "sources out of scope" });
 
 const echoRoutes = parseRoutes(JSON.stringify({
-  proposal: { backend: "direct", model: "echo", account: "default", maxOutputTokens: 1500, reason: "test double", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
-  critique: { backend: "direct", model: "echo", account: "default", maxOutputTokens: 700, reason: "test double", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
-  synthesis: { backend: "direct", model: "echo", account: "default", maxOutputTokens: 2048, reason: "test double", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
+  proposal: { backend: "litellm", model: "echo", account: "default", maxOutputTokens: 1500, reason: "test double", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
+  critique: { backend: "litellm", model: "echo", account: "default", maxOutputTokens: 700, reason: "test double", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
+  synthesis: { backend: "litellm", model: "echo", account: "default", maxOutputTokens: 2048, reason: "test double", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
 }));
 
 interface Reply {
@@ -90,7 +90,7 @@ function scriptedEvo(
   };
   const evo = createBrokeredEvolution({
     broker: broker as never,
-    provider: {
+    litellmTransport: {
       id: "echo",
       supports: ["text"],
       honorsMaxOutputTokens: true,
@@ -113,7 +113,6 @@ function scriptedEvo(
       },
     } as never,
     cwd: ".",
-    directModel: "echo",
     routes: echoRoutes,
     implementTimeoutMs: options.implementTimeoutMs ?? DEFAULT_IMPLEMENT_TIMEOUT_MS,
     onImplementCall: async (diagnostic) => {
@@ -333,11 +332,11 @@ test("E: provider timeout is distinct, earns one fallback attempt, and settled i
     );
     const run = roundsDeps(repo.dir, repo.base, evo.implement);
     const result = await runOmegaEvolution(run.deps);
-    assert.equal(calls.filter((entry) => entry.kind === "standalone").length, 1, "fallback refused before dispatch when no fallback provider configured");
+    assert.equal(calls.filter((entry) => entry.kind === "standalone").length, 1, "fallback refused before dispatch when no implementFallback route configured");
     assert.equal(calls.length, 4, "the other variants still run once");
     const candidate = run.candidates.find((entry) => entry.id === "candidate-standalone-1");
     assert.ok(candidate);
-    assert.match(candidate.implementationError ?? "", /fallback requested but no fallback provider/);
+    assert.match(candidate.implementationError ?? "", /fallback requested but no implementFallback route/);
     assert.doesNotMatch(candidate.implementationError ?? "", /JSON|not a unified diff|schema/);
     const attempt = run.events.find((event) => event.type === "evolution.implement_attempt" && event.data.id === "candidate-standalone-1");
     assert.ok(attempt);
