@@ -844,14 +844,15 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
               ? "timeout"
               : "implementation_error";
           const retryable = typeof error === "object" && error !== null ? (error as { retryable?: unknown }).retryable : undefined;
-          // A timeout earns exactly one fallback attempt on a different
-          // model (same pool, broker-metered); a second timeout, a refusal,
-          // or any non-timeout failure past attempt 2 is terminal. Bounded
-          // total: at most 3 dispatches per variant.
-          if (failureCategory === "timeout" && !fallbackUsed) {
+          // A timeout or a truncated empty answer earns exactly one
+          // fallback attempt on a different model (same pool,
+          // broker-metered); reasoning models can burn the whole output
+          // cap thinking and return zero content (live 2026-12-24, every
+          // implement attempt truncated). Bounded: at most 3 dispatches.
+          if ((failureCategory === "timeout" || failureCategory === "truncated") && !fallbackUsed) {
             fallbackUsed = true;
             useFallback = true;
-          } else if (retryable === false || failureCategory === "timeout" || attempt >= 2) {
+          } else if (retryable === false || failureCategory === "timeout" || failureCategory === "truncated" || attempt >= 2) {
             noRetry = true;
           }
         }
@@ -865,7 +866,7 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
             ...(noRetry ? { retryable: false } : {}),
           }),
         });
-        if (attempt >= 2 && failureCategory !== "timeout") noRetry = true;
+        if (attempt >= 2 && failureCategory !== "timeout" && failureCategory !== "truncated") noRetry = true;
         if (attempt >= 3) noRetry = true;
       }
       if (patch) {
