@@ -765,6 +765,7 @@ export function createBrokeredEvolution(options: {
   // can claim against the terminal outcome that earned it (duplicate
   // fallback guard). Injected-transport calls have no correlation ID.
   const lastImplementCorrelation = new Map<string, string>();
+  const fallbackUsedFor = new Set<string>();
 
   return {
     propose: async (role, context) => {
@@ -835,23 +836,26 @@ export function createBrokeredEvolution(options: {
       };
       if (useFallback) {
         const priorCorrelation = lastImplementCorrelation.get(variant.kind);
-        if (priorCorrelation) {
+        const priorCategory = priorCorrelation ? streamingRegistry.categoryOf(priorCorrelation) : undefined;
+        // Terminal complete/empty prior = content-failure repair on fallback
+        // model: fresh dispatch, no claim. Eligible terminal claims exactly
+        // once; in-flight or already-claimed refuses pre-dispatch.
+        if (fallbackUsedFor.has(variant.kind)) {
+          throw taggedError("provider_error", "fallback refused: already claimed its one fallback attempt", { retryable: false });
+        }
+        fallbackUsedFor.add(variant.kind);
+        const freshRepair = priorCorrelation !== undefined &&
+          streamingRegistry.stateOf(priorCorrelation) === "terminal" &&
+          (priorCategory === "complete" || priorCategory === "empty_implementation");
+        if (priorCorrelation && !freshRepair) {
           try {
             streamingRegistry.claimFallback(priorCorrelation);
           } catch (error) {
-            // Duplicate/ineligible fallback: refuse before dispatch. The
-            // upstream call may still be running, or this correlation ID
-            // already spent its one fallback attempt.
             const message = error instanceof Error ? error.message : String(error);
             await options.onImplementCall?.({
-              ...baseDiag,
-              latencyMs: 0,
-              contentChars: 0,
-              category: "provider_error",
-              outcome: "error",
-              error: message.slice(0, 300),
-              correlationId: priorCorrelation,
-              fallbackEligible: false,
+              ...baseDiag, latencyMs: 0, contentChars: 0, category: "provider_error",
+              outcome: "error", error: message.slice(0, 300),
+              correlationId: priorCorrelation, fallbackEligible: false,
             });
             throw taggedError("provider_error", message, { retryable: false });
           }
