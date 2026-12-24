@@ -29,7 +29,7 @@ export type RouteStage = "proposal" | "critique" | "synthesis";
 /** The only dispatch backend. Direct and local backends were removed 2026-12-24. */
 export type RouteBackend = "litellm";
 /** NVIDIA account pools behind the proxy. Routing must never cross pools implicitly. */
-export type AccountPool = "A" | "B" | "default";
+export type AccountPool = "A" | "B" | "C" | "default";
 
 /** Registered LiteLLM alias → account pool. Aliases must be registered here to claim a pool. */
 export const ALIAS_ACCOUNTS: Record<string, AccountPool> = {
@@ -37,6 +37,8 @@ export const ALIAS_ACCOUNTS: Record<string, AccountPool> = {
   "ns-reason-b": "B",
   "ns-implement-fallback-a": "A",
   "ns-implement-fallback-b": "B",
+  "ns-reason-c": "C",
+  "ns-implement-fallback-c": "C",
   // Local llama.cpp critique model, served only as a proxy alias (zero USD).
   "ns-local-critique": "default",
 };

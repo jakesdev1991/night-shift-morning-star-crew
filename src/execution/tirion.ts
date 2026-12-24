@@ -45,6 +45,7 @@ export function assertTirionStage(stage: unknown): asserts stage is TirionStage 
 const TIRION_ALIAS_PRICING: Record<string, ModelPricing> = {
   "ns-reason-a": { inputUsdPerToken: 0.10e-6, outputUsdPerToken: 0.40e-6, reasoningUsdPerToken: 0.40e-6 },
   "ns-reason-b": { inputUsdPerToken: 0.10e-6, outputUsdPerToken: 0.40e-6, reasoningUsdPerToken: 0.40e-6 },
+  "ns-reason-c": { inputUsdPerToken: 0.10e-6, outputUsdPerToken: 0.40e-6, reasoningUsdPerToken: 0.40e-6 },
   "ns-implement-fallback-a": { inputUsdPerToken: 0.025e-6, outputUsdPerToken: 0.10e-6, reasoningUsdPerToken: 0.10e-6 },
   "ns-implement-fallback-b": { inputUsdPerToken: 0.025e-6, outputUsdPerToken: 0.10e-6, reasoningUsdPerToken: 0.10e-6 },
 };

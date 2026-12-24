@@ -5,7 +5,7 @@
 # The SafetyBroker owns spend; the proxy owns deployment selection only.
 # Launch: litellm --config deploy/litellm-config.yaml --host 127.0.0.1 --port 4000
 # with LITELLM_API_KEY (master key), NVIDIA_NIM_API_KEY_A and
-# NVIDIA_NIM_API_KEY_B set in the proxy process environment. The app process
+# NVIDIA_NIM_API_KEY_B and NVIDIA_NIM_API_KEY_C set in the proxy process environment. The app process
 # needs only LITELLM_BASE_URL + LITELLM_API_KEY.
 # Rules enforced by lintLitellmProxyConfig (tests/routing.test.ts):
 #   - num_retries must be 0 everywhere
@@ -13,7 +13,7 @@
 #   - account pools are separate model_name entries; the app decides per stage
 #
 # The proxy master key lives in the LITELLM_API_KEY env var of whatever
-# runs the proxy. Never commit it. The two NVIDIA accounts are separate
+# runs the proxy. Never commit it. The three NVIDIA accounts (A=jacobsee10, B=amanda, C=outlook) are separate
 # model_name groups; crossing them silently is a config error, not a feature.
 
 model_list:
@@ -43,6 +43,18 @@ model_list:
       model: openai/nvidia/nemotron-3.5-lightning-30b-a3b
       api_base: https://integrate.api.nvidia.com/v1
       api_key: os.environ/NVIDIA_NIM_API_KEY_B
+
+  # ---- Account C: outlook pool (manual selection only) ----
+  - model_name: ns-reason-c
+    litellm_params:
+      model: openai/nvidia/nemotron-3.5-super-vl-120b-a12b
+      api_base: https://integrate.api.nvidia.com/v1
+      api_key: os.environ/NVIDIA_NIM_API_KEY_C
+  - model_name: ns-implement-fallback-c
+    litellm_params:
+      model: openai/nvidia/nemotron-3.5-lightning-30b-a3b
+      api_base: https://integrate.api.nvidia.com/v1
+      api_key: os.environ/NVIDIA_NIM_API_KEY_C
 
   # ---- Local critique lane (default OFF) ----
   # A local llama.cpp model is reachable ONLY as this proxy alias, broker-

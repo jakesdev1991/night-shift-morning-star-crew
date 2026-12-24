@@ -10,6 +10,8 @@ export const APPROVED_LITELLM_ALIASES = [
   "ns-reason-b",
   "ns-implement-fallback-a",
   "ns-implement-fallback-b",
+  "ns-reason-c",
+  "ns-implement-fallback-c",
   "ns-local-critique",
 ] as const;
 

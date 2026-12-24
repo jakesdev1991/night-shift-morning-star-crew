@@ -70,7 +70,7 @@ test("default routes: every stage and the implement fallback are priced litellm 
 test("shipped proxy config serves every default alias and lints clean; local alias is off by default", () => {
   const shipped = readFileSync(new URL("../deploy/litellm-config.yaml", import.meta.url), "utf8");
   assert.equal(lintLitellmProxyConfig(shipped).ok, true);
-  for (const alias of ["ns-reason-a", "ns-reason-b", "ns-implement-fallback-a", "ns-implement-fallback-b"]) {
+  for (const alias of ["ns-reason-a", "ns-reason-b", "ns-implement-fallback-a", "ns-implement-fallback-b", "ns-reason-c", "ns-implement-fallback-c"]) {
     assert.match(shipped, new RegExp(`model_name: ${alias}\\b`), alias);
   }
   // The local critique alias ships commented out: enabling it is an explicit
