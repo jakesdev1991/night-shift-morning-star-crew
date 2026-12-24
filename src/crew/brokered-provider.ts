@@ -272,6 +272,9 @@ export function brokeredProvider(
   void _omittedStream;
   return {
     ...rest,
+    // Class-instance providers expose id via a getter; spreading loses it
+    // and Omega then splits undefined (live 2026-12-24, 0/5 proposals).
+    id: inner.id,
     async generate(request: ModelRequest): Promise<ModelResponse> {
       if (inner.honorsMaxOutputTokens !== true) {
         throw new Error(`provider ${inner.id} does not declare output-token cap enforcement; refusing brokered call`);
