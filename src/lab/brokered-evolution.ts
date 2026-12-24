@@ -568,6 +568,7 @@ export function createBrokeredEvolution(options: {
   // Every lane must be priced before anything is constructed: an unpriced
   // lane is an unmetered lane, and the broker will not guess a rate.
   pricingFor("proposal"); pricingFor("critique"); pricingFor("synthesis");
+  if (routes.implement) pricingFor("synthesis", routes.implement);
   if (routes.implementFallback) pricingFor("synthesis", routes.implementFallback);
   // Fail closed at startup when the proxy is not configured (base URL, key,
   // lint-clean config). An injected transport is the documented
@@ -665,7 +666,7 @@ export function createBrokeredEvolution(options: {
     options.onRouteDecision?.({ stage: "implement", backend: route.backend, model: route.model, account: route.account, maxOutputTokens: route.maxOutputTokens });
     return instrument("implement", "synthesis", brokeredProvider(raw, broker, "evolution-implement", { maxOutputTokens: route.maxOutputTokens, pricing }), route);
   };
-  const implementProvider = makeImplementProvider(routes.synthesis);
+  const implementProvider = makeImplementProvider(routes.implement ?? routes.synthesis);
   // The explicit fallback lane is always constructed from its route (same
   // pool, priced, broker-metered, own circuit-breaker lane) so a timeout
   // fallback can never become an unmetered substitution.
@@ -820,7 +821,7 @@ export function createBrokeredEvolution(options: {
       // diff share one bounded loop and one dispatch cap. No Omega agent loop
       // (its continuation turn billed a second dispatch that stalled live).
       const useFallback = implementOptions?.fallback === true;
-      const route = useFallback && routes.implementFallback ? routes.implementFallback : routes.synthesis;
+      const route = useFallback && routes.implementFallback ? routes.implementFallback : (routes.implement ?? routes.synthesis);
       const activeProvider = useFallback ? implementFallbackProvider : implementProvider;
       if (!activeProvider) {
         throw taggedError("provider_error", "implement fallback requested but no implementFallback route is configured; refusing unmetered substitution", { retryable: false });

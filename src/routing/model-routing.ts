@@ -35,6 +35,9 @@ export type AccountPool = "A" | "B" | "C" | "default";
 export const ALIAS_ACCOUNTS: Record<string, AccountPool> = {
   "ns-reason-a": "A",
   "ns-reason-b": "B",
+  "ns-implement-a": "A",
+  "ns-implement-b": "B",
+  "ns-implement-c": "C",
   "ns-implement-fallback-a": "A",
   "ns-implement-fallback-b": "B",
   "ns-reason-c": "C",
@@ -63,6 +66,8 @@ export interface RouteSet {
   proposal: RoutePolicy;
   critique: RoutePolicy;
   synthesis: RoutePolicy;
+  /** Dedicated non-thinking direct-code implement lane (Laguna XS, zero reasoning live 2026-12-24). */
+  implement?: RoutePolicy;
   /** Explicit same-pool fallback for implement timeouts only. */
   implementFallback?: RoutePolicy;
 }
@@ -206,17 +211,19 @@ export function parseRoutes(json: string, options: ParseOptions = {}): RouteSet 
     if (!(stage in obj)) throw new Error(`NIGHT_SHIFT_ROUTES missing stage: ${stage}`);
     out[stage] = parseRoutePolicy(stage, obj[stage], options);
   }
+  if (obj.implement !== undefined) out.implement = parseRoutePolicy("synthesis", obj.implement, options);
   if (obj.implementFallback !== undefined) {
     out.implementFallback = parseRoutePolicy("synthesis", obj.implementFallback, options);
-    if (out.implementFallback.account !== out.synthesis.account) {
-      throw new Error("route implementFallback: account must match synthesis account (no cross-pool failover)");
+    const primary = out.implement ?? out.synthesis;
+    if (out.implementFallback.account !== primary.account) {
+      throw new Error("route implementFallback: account must match implement account (no cross-pool failover)");
     }
-    if (out.implementFallback.model === out.synthesis.model) {
-      throw new Error("route implementFallback: model must differ from synthesis model");
+    if (out.implementFallback.model === primary.model) {
+      throw new Error("route implementFallback: model must differ from implement model");
     }
   }
   for (const key of Object.keys(obj)) {
-    if (!ROUTE_STAGES.includes(key as RouteStage) && key !== "implementFallback") throw new Error(`unknown route stage: ${key}`);
+    if (!ROUTE_STAGES.includes(key as RouteStage) && key !== "implementFallback" && key !== "implement") throw new Error(`unknown route stage: ${key}`);
   }
   return out;
 }
@@ -226,13 +233,16 @@ export function parseRoutes(json: string, options: ParseOptions = {}): RouteSet 
 // 3.5 Super VL 120B $0.10 in / $0.40 out per M tokens; Lightning 30B
 // $0.025/$0.10. Reasoning tokens priced at the output rate.
 const SUPER_PRICING = { inputUsdPerToken: 0.10e-6, outputUsdPerToken: 0.40e-6, reasoningUsdPerToken: 0.40e-6 };
+// Laguna XS / Qwen4 broker accounting at the documented estimate $0.06/$0.24 per M.
+const CODE_PRICING = { inputUsdPerToken: 0.06e-6, outputUsdPerToken: 0.24e-6, reasoningUsdPerToken: 0.24e-6 };
 const LIGHTNING_PRICING = { inputUsdPerToken: 0.025e-6, outputUsdPerToken: 0.10e-6, reasoningUsdPerToken: 0.10e-6 };
 
 export const DEFAULT_ROUTES: RouteSet = {
   proposal: { backend: "litellm", model: "ns-reason-a", account: "A", maxOutputTokens: 8192, reason: "reasoning model burns ~4000 reasoning tokens before answering; smaller caps truncate or force declines", pricing: SUPER_PRICING },
   critique: { backend: "litellm", model: "ns-reason-a", account: "A", maxOutputTokens: 8192, reason: "reasoning model: 4096 still truncated critiques live 2026-12-22 (unterminated JSON, length)", pricing: SUPER_PRICING },
   synthesis: { backend: "litellm", model: "ns-reason-a", account: "A", maxOutputTokens: 16384, reason: "synthesis JSON truncated at 2048 and 8192 ended with length and zero visible content live 2026-12-23; reasoning needs headroom", pricing: SUPER_PRICING },
-  implementFallback: { backend: "litellm", model: "ns-implement-fallback-a", account: "A", maxOutputTokens: 16384, reason: "implement timeouts killed cycles 6 and 10 on 2026-12-23; one same-pool priced fallback attempt through the proxy, broker-metered under the same caps", pricing: LIGHTNING_PRICING },
+  implement: { backend: "litellm", model: "ns-implement-a", account: "A", maxOutputTokens: 8192, reason: "non-thinking direct-code model: Laguna XS probed live 2026-12-24, 4.9s, zero reasoning chars, clean diff; reasoning lanes burned 22k chars with zero content", pricing: CODE_PRICING },
+  implementFallback: { backend: "litellm", model: "ns-implement-fallback-a", account: "A", maxOutputTokens: 8192, reason: "Qwen4 direct-code fallback, same pool, priced, broker-metered; probed live 2026-12-24 with small reasoning overhead", pricing: CODE_PRICING },
 };
 
 /** Load routes from env JSON, falling back to defaults. Fails closed on malformed JSON. */
@@ -250,6 +260,7 @@ export function loadRoutes(env: NodeJS.ProcessEnv = process.env): RouteSet {
 export function assertAllRoutesLiteLLM(routes: RouteSet): void {
   const entries: Array<[string, RoutePolicy | undefined]> = [
     ...ROUTE_STAGES.map((stage) => [stage, routes[stage]] as [string, RoutePolicy]),
+    ["implement", routes.implement],
     ["implementFallback", routes.implementFallback],
   ];
   for (const [stage, route] of entries) {

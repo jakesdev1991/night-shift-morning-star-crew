@@ -157,7 +157,7 @@ test("all stages dispatch through litellm lanes behind the broker; fallback is b
   const attempts = dispatches.filter((d) => d.outcome === "attempt");
   assert.equal(attempts.length, 2);
   assert.ok(attempts.every((d) => d.backend === "litellm" && d.stage === "implement"));
-  assert.equal(attempts[0].model, DEFAULT_ROUTES.synthesis.model);
+  assert.equal(attempts[0].model, DEFAULT_ROUTES.implement!.model, "implement uses dedicated non-thinking lane, not synthesis");
   assert.equal(attempts[1].model, DEFAULT_ROUTES.implementFallback!.model);
   // No unmetered lane: every transport call went through a broker run.
   assert.equal(transportCalls, 2);
