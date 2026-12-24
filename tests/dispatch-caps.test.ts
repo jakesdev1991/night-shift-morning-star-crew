@@ -167,7 +167,7 @@ test("shipped runners wire goal context, intelligence, the real arena cycle, and
 test("implementation stage makes one direct provider turn, honors the low reasoning effort, and parses the diff", async () => {
   const patch = "--- a/src/b.ts\n+++ b/src/b.ts\n@@ -1 +1 @@\n-export const b = 1;\n+export const b = 2;\n";
   const requests: Array<Record<string, unknown>> = [];
-  let reply: unknown = JSON.stringify({ patch, summary: "bump" });
+  let reply: unknown = "SUMMARY: bump\n" + patch;
   let failure: Error | null = null;
   const evo = createBrokeredEvolution({
     broker: { run: async (_e: unknown, fn: () => Promise<{ result: unknown }>) => (await fn()).result } as never,
@@ -204,12 +204,12 @@ test("implementation stage makes one direct provider turn, honors the low reason
   assert.match(String(request.messages?.[1]?.content), /PROMPT TEXT/);
   assert.equal(request.metadata?.variantKind, "standalone");
 
-  reply = [{ type: "text", text: JSON.stringify({ patch, summary: "parts" }) }, { type: "image", url: "x" }];
+  reply = [{ type: "text", text: "SUMMARY: parts\n" + patch }, { type: "image", url: "x" }];
   const fromParts = await evo.implement("PROMPT TEXT", variant);
   assert.equal(fromParts.summary, "parts");
 
   reply = "not json at all";
-  await assert.rejects(() => evo.implement("PROMPT TEXT", variant), /implementation invalid/);
+  await assert.rejects(() => evo.implement("PROMPT TEXT", variant), /implementation INVALID_FORMAT/);
 
   failure = new Error("Model stream stalled");
   await assert.rejects(

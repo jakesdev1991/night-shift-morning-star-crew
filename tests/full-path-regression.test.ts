@@ -93,7 +93,7 @@ const goodPatch = (): string =>
     "",
   ].join("\n");
 
-const refusal = JSON.stringify({ patch: "", summary: "out of scope for this variant" });
+const refusal = "DECLINE: out of scope for this variant";
 
 test("DETERMINISTIC SCRIPTED REGRESSION (NOT LIVE EVIDENCE): repair -> worktree -> checks -> sonar -> winner merge -> verified hash chain", async () => {
   const repo = await projectFixture();
@@ -138,7 +138,7 @@ test("DETERMINISTIC SCRIPTED REGRESSION (NOT LIVE EVIDENCE): repair -> worktree 
           if (kind !== "standalone") return { content: refusal, usage: { totalTokens: 10 } };
           const patch = call === 1 ? badAnchorPatch() : goodPatch();
           return {
-            content: JSON.stringify({ patch, summary: call === 1 ? "bad anchor" : "bump b to 2" }),
+            content: "SUMMARY: x\n" + patch,
             raw: { choices: [{ finish_reason: "stop" }], model: "scripted-echo" },
             usage: { totalTokens: 10 },
           };

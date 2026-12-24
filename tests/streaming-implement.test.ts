@@ -128,7 +128,7 @@ const request = (extra: Record<string, unknown> = {}): never => ({
 }) as never;
 
 test("complete stream: partial frames split across chunks, reasoning, usage, correlation ID", async () => {
-  const content = JSON.stringify({ patch: "diff", summary: "s" });
+  const content = "SUMMARY: s\n" + ("diff");
   const whole =
     delta({ role: "assistant", reasoning_content: "thinking " }) +
     delta({ reasoning_content: "more" }) +
@@ -499,7 +499,7 @@ const variant = {
   rationale: "r",
 };
 const goodPatch = "diff --git a/src/b.ts b/src/b.ts\n--- a/src/b.ts\n+++ b/src/b.ts\n@@ -1 +1 @@\n-export const b = 1;\n+export const b = 2;\n";
-const goodJson = JSON.stringify({ patch: goodPatch, summary: "bump" });
+const goodJson = "SUMMARY: bump\n" + (goodPatch);
 
 function wiringEvo(fetchFn: typeof fetch) {
   const diagnostics: ImplementCallDiagnostic[] = [];

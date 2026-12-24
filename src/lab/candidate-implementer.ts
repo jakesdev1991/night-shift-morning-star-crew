@@ -19,16 +19,10 @@ export interface ImplementationDraft {
 export const IMPLEMENT_BRIEF =
   "You are the implementation engineer of the evolution crew. You convert an accepted change variant " +
   "into a minimal, exact unified diff against the base commit. You never invent files or symbols; " +
-  "you answer with a JSON object only.";
+  "you answer with a SUMMARY line and a plain unified diff only.";
 
-export const IMPLEMENT_JSON_CONTRACT = [
-  'Respond with ONLY a JSON object: {"patch": string, "summary": string}. Decide the minimal edit quickly; keep your reasoning brief.',
-  '"patch" MUST be a unified diff (git diff format) that applies cleanly with `git apply` against the base commit sources above.',
-  "The diff MUST use exact context lines copied from the complete file above and correct unified hunk line numbers (@@ -start,count +start,count @@), with `--- a/<path>` and `+++ b/<path>` headers. Prefer one small hunk.",
-  "JSON escaping is strict: every newline inside the patch string MUST be written as \\n and every backslash as \\\\; raw newlines, unescaped quotes or other invalid escapes make the JSON unparseable.",
-  "Keep the change minimal: at most 60 changed lines, exact context lines from the files above, no markdown fences, no explanation outside the JSON.",
-  'If the variant cannot be implemented safely against the COMPLETE sources provided, reply {"patch": "", "summary": "the concrete reason"} instead of inventing code.',
-].join("\n");
+export { IMPLEMENT_PLAIN_CONTRACT } from "./implement-output.ts";
+import { IMPLEMENT_PLAIN_CONTRACT } from "./implement-output.ts";
 
 /** Strict parse of the implementation JSON. Throws with the concrete defect. */
 export function parseImplementation(raw: unknown): ImplementationDraft {
@@ -77,34 +71,14 @@ export function boundedExcerpt(raw: string, maxChars = MAX_REPAIR_EXCERPT_CHARS)
  * different correction, so the repair prompt names it.
  */
 export function implementRepairDirective(error: string): string {
-  if (/aborted due to timeout|timed out|timeout|stalled|received nothing/i.test(error)) {
-    return (
-      "The previous call produced no usable answer in time. Resend a SMALLER diff: fewer hunks "
-      + "(prefer 1 hunk, at most 20 changed lines), exact context copied from the SOURCE FILES above. "
-      + "Reply with JSON only — a single JSON object starting with { and ending with }: "
-      + '{"patch": string, "summary": string}. To decline, use {"patch": "", "summary": "reason"}.'
-    );
+  const contract = "Reply exactly: line 1 SUMMARY: <one line>, then the plain unified diff only (no JSON, no fences, no prose). To decline, reply DECLINE: <reason>.";
+  if (/EMPTY_IMPLEMENTATION|empty|truncated|timeout|stalled/i.test(error)) {
+    return "The previous attempt produced no usable implementation. Send a SMALLER diff (1 hunk, at most 20 changed lines), exact context from SOURCE FILES. " + contract;
   }
-  if (/no JSON object|no complete JSON object|not json|unexpected token|bad escaped|unterminated|json/i.test(error)) {
-    return (
-      "Your previous reply was not one valid JSON object (missing, truncated, or malformed). "
-      + "Reply with ONLY one JSON object starting with { and ending with } — no prose, no markdown fences, "
-      + 'no text before { or after }: {"patch": string, "summary": string}. Keep the diff small '
-      + "(at most 40 changed lines) so the JSON fits the output cap without truncation."
-    );
+  if (/MALFORMED_DIFF|not a unified diff|corrupt|does not apply|patch failed|hunk/i.test(error)) {
+    return "Fix the diff: --- a/<path>, +++ b/<path>, @@ counts matching body lines, context copied character-for-character and unique, declared paths only. " + contract;
   }
-  if (/not a unified diff|missing ---|missing.*@@|does not apply|patch failed|corrupt patch/i.test(error)) {
-    return (
-      "Fix the diff itself. The patch MUST be a unified diff with --- a/<path>, +++ b/<path>, and @@ hunk headers; "
-      + "every context line and every removed line MUST be copied character-for-character from the SOURCE FILES above, "
-      + "and each hunk's context must be unique (long enough to match exactly one place). Change ONLY declared paths. "
-      + 'Reply with ONLY the JSON object {"patch": string, "summary": string} starting with { and ending with }.'
-    );
-  }
-  return (
-    "Fix the diff so it applies cleanly and implements the variant. "
-    + 'Reply with ONLY the JSON object {"patch": string, "summary": string} starting with { and ending with }.'
-  );
+  return "Fix the output so it validates and applies cleanly. " + contract;
 }
 
 /** Maximum number of declared files whose complete contents fit in one implement prompt. */
@@ -183,7 +157,7 @@ export function buildImplementPrompt(options: {
     "Scope rule: implement the variant using ONLY the complete files provided above (the declared paths: "
       + `${declaredPaths.join(", ") || "none"}). Every declared file present at the base commit is provided in full; `
       + "editing any path outside the declared list is out of scope and will be rejected. "
-      + 'If the variant cannot be implemented from these sources, reply {"patch": "", "summary": "the concrete reason"} instead of inventing code.',
+      + 'If the variant cannot be implemented from these sources, reply DECLINE: <the concrete reason> instead of inventing code.',
     "",
   ];
   if (options.repair) {
@@ -200,7 +174,7 @@ export function buildImplementPrompt(options: {
     }
     lines.push("");
   }
-  lines.push(IMPLEMENT_JSON_CONTRACT);
+  lines.push(IMPLEMENT_PLAIN_CONTRACT);
   return lines.join("\n");
 }
 

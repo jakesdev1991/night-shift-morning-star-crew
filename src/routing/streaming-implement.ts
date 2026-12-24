@@ -54,6 +54,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { ModelProvider, ModelRequest, ModelResponse, ModelUsage } from "@future-agi/omega-core";
 import { assertLiteLLMBaseUrl } from "./litellm.ts";
 import type { RoutePolicy } from "./model-routing.ts";
+import { implementBudgets } from "../lab/implement-output.ts";
 
 export type StreamingOutcomeCategory =
   | "complete"
@@ -485,6 +486,8 @@ export function createStreamingImplementProvider(options: StreamingImplementOpti
                 correlation_id: correlationId,
                 idempotency_key: correlationId,
                 stage: "implement",
+                reasoning_budget_tokens: implementBudgets(outputCap).reasoningTokens,
+                deliverable_budget_tokens: implementBudgets(outputCap).deliverableTokens,
                 ...(variantKind ? { variant_kind: variantKind } : {}),
               },
             }),

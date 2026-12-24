@@ -27,8 +27,7 @@ const variant: SynthesisVariant = {
   rationale: "r",
 };
 
-const patchJson = JSON.stringify({
-  patch: [
+const patchJson = "SUMMARY: bump b\n" + [
     "diff --git a/src/b.ts b/src/b.ts",
     "--- a/src/b.ts",
     "+++ b/src/b.ts",
@@ -36,9 +35,7 @@ const patchJson = JSON.stringify({
     "-export const b = 1;",
     "+export const b = 2;",
     "",
-  ].join("\n"),
-  summary: "bump b",
-});
+  ].join("\n");
 
 function countingBroker(counter: { runs: number }) {
   return {

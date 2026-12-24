@@ -82,7 +82,7 @@ test("implement repair prompt carries the exact error, a bounded excerpt, and an
   });
   assert.match(prompt, /Your previous attempt failed or was invalid: implementation invalid: no JSON object in model output/);
   assert.match(prompt, /EXCERPT OF YOUR PREVIOUS OUTPUT/);
-  assert.match(prompt, /starting with \{ and ending with \}/, "no-JSON directive names the JSON boundaries");
+  assert.match(prompt, /SUMMARY:/, "directive names plain contract");
   assert.ok(prompt.includes("prose-start prose-start"), "the head of the offending output is shown");
   assert.ok(prompt.includes("TAIL-MARKER"), "the tail of the offending output is shown");
   assert.match(prompt, /chars omitted/, "truncation is stated, not silent");
@@ -101,9 +101,9 @@ test("repair directives name the failure class: timeout shrinks output, apply fa
     repair: "The operation was aborted due to timeout: the model call received nothing for 300000 ms (timeoutMs, the idle limit).",
   });
   assert.match(timeout, /SMALLER diff/);
-  assert.match(timeout, /fewer hunks/);
-  assert.match(timeout, /starting with \{ and ending with \}/);
-  assert.match(timeout, /JSON only/i);
+  assert.match(timeout, /SMALLER diff/);
+  assert.match(timeout, /SUMMARY:/);
+  assert.match(timeout, /SUMMARY:/);
 
   const apply = buildImplementPrompt({
     ...base,
@@ -136,9 +136,9 @@ test("brokered implement attaches the offending model output to the parse error"
   await assert.rejects(
     () => evo.implement("PROMPT TEXT", variant),
     (error: Error & { excerpt?: string }) => {
-      assert.match(error.message, /implementation invalid JSON: no JSON object in model output/);
+      assert.match(error.message, /implementation INVALID_FORMAT/);
       assert.equal(error.excerpt, raw, "the raw output is carried for the repair prompt");
-      assert.equal((error as Error & { category?: string }).category, "invalid_json");
+      assert.equal((error as Error & { category?: string }).category, "invalid_schema");
       return true;
     },
   );
@@ -209,7 +209,7 @@ test("bad-then-good through the brokered model: the repair prompt shows the mode
           if (!prompt.includes("EXCERPT OF YOUR PREVIOUS OUTPUT")) {
             return { content: "here is my plan, no JSON yet", usage: { totalTokens: 10 } };
           }
-          return { content: JSON.stringify({ patch: patchB(2), summary: "bump to 2" }), usage: { totalTokens: 10 } };
+          return { content: "SUMMARY: bump to 2\n" + (patchB(2)), usage: { totalTokens: 10 } };
         },
       } as never,
       cwd: ".",
@@ -223,9 +223,9 @@ test("bad-then-good through the brokered model: the repair prompt shows the mode
     const repairs = run.prompts.filter((entry) => entry.prompt.includes("EXCERPT OF YOUR PREVIOUS OUTPUT"));
     assert.equal(repairs.length, 4, "each variant got exactly one repair prompt");
     for (const entry of repairs) {
-      assert.match(entry.prompt, /Your previous attempt failed or was invalid: implementation invalid JSON: no JSON object in model output/);
+      assert.match(entry.prompt, /Your previous attempt failed or was invalid: implementation INVALID_FORMAT/);
       assert.ok(entry.prompt.includes("here is my plan, no JSON yet"), "the offending output is echoed back");
-      assert.match(entry.prompt, /starting with \{ and ending with \}/);
+      assert.match(entry.prompt, /SUMMARY:/);
     }
     const failedAttempts = run.events.filter((event) => event.type === "evolution.implement_attempt" && event.data.ok === false);
     assert.equal(failedAttempts.length, 4);
