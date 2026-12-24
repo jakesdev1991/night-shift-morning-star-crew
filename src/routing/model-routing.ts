@@ -6,9 +6,10 @@
  * whether the call is allowed (that is always the broker's call).
  *
  * Hard rules enforced here, regardless of configuration:
- *  - No fallback chains. A route names exactly one model on exactly one
- *    backend/account pool. Failover across pools is a policy decision a
- *    human makes by editing config, never an automatic retry.
+ *  - No implicit fallback chains. A route names exactly one model on one
+ *    backend/account pool. The single exception is the explicit
+ *    implementFallback route: same account pool, priced, broker-metered,
+ *    used once after an implement timeout (cycles 6/10, 2026-12-23).
  *  - No invisible retries. Retry behavior of the proxy is linted separately
  *    (see litellm-config.ts). This module rejects any route that smuggles
  *    retry/fallback keys into its config.
@@ -50,6 +51,8 @@ export interface RouteSet {
   proposal: RoutePolicy;
   critique: RoutePolicy;
   synthesis: RoutePolicy;
+  /** Explicit same-pool fallback for implement timeouts only. */
+  implementFallback?: RoutePolicy;
 }
 
 export const ROUTE_STAGES: readonly RouteStage[] = ["proposal", "critique", "synthesis"];
@@ -211,8 +214,17 @@ export function parseRoutes(json: string, options: ParseOptions = {}): RouteSet 
     if (!(stage in obj)) throw new Error(`NIGHT_SHIFT_ROUTES missing stage: ${stage}`);
     out[stage] = parseRoutePolicy(stage, obj[stage], options);
   }
+  if (obj.implementFallback !== undefined) {
+    out.implementFallback = parseRoutePolicy("synthesis", obj.implementFallback, options);
+    if (out.implementFallback.account !== out.synthesis.account) {
+      throw new Error("route implementFallback: account must match synthesis account (no cross-pool failover)");
+    }
+    if (out.implementFallback.model === out.synthesis.model) {
+      throw new Error("route implementFallback: model must differ from synthesis model");
+    }
+  }
   for (const key of Object.keys(obj)) {
-    if (!ROUTE_STAGES.includes(key as RouteStage)) throw new Error(`unknown route stage: ${key}`);
+    if (!ROUTE_STAGES.includes(key as RouteStage) && key !== "implementFallback") throw new Error(`unknown route stage: ${key}`);
   }
   return out;
 }
@@ -221,6 +233,7 @@ export const DEFAULT_ROUTES: RouteSet = {
   proposal: { backend: "direct", model: "nvidia/nemotron-3.5-super-vl-120b-a12b", account: "default", maxOutputTokens: 8192, reason: "reasoning model burns ~4000 reasoning tokens before answering; smaller caps truncate or force declines" },
   critique: { backend: "direct", model: "nvidia/nemotron-3.5-super-vl-120b-a12b", account: "default", maxOutputTokens: 8192, reason: "reasoning model: 4096 still truncated critiques live 2026-12-22 (unterminated JSON, length)" },
   synthesis: { backend: "direct", model: "nvidia/nemotron-3.5-super-vl-120b-a12b", account: "default", maxOutputTokens: 16384, reason: "synthesis JSON truncated at 2048 and 8192 ended with length and zero visible content live 2026-12-23; reasoning needs headroom" },
+  implementFallback: { backend: "direct", model: "nvidia/nemotron-3.5-lightning-30b-a3b", account: "default", maxOutputTokens: 16384, reason: "implement timeouts killed cycles 6 and 10 on 2026-12-23; one same-pool priced fallback attempt, broker-metered under the same caps" },
 };
 
 /** Load routes from env JSON, falling back to defaults. Fails closed on malformed JSON. */

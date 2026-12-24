@@ -1,7 +1,7 @@
 import { agent, createOmega, type ModelProvider, type ModelRequest } from "@future-agi/omega-core";
 import type { SafetyBroker } from "../safety/broker.ts";
 import { brokeredProvider, NIM_MODEL_PRICING, type ModelPricing } from "../crew/brokered-provider.ts";
-import { DEFAULT_ROUTES, assertDirectRoutesMatch, type RouteBackend, type RouteSet, type RouteStage } from "../routing/model-routing.ts";
+import { DEFAULT_ROUTES, assertDirectRoutesMatch, type RouteBackend, type RoutePolicy, type RouteSet, type RouteStage } from "../routing/model-routing.ts";
 import { createLiteLLMProvider } from "../routing/litellm.ts";
 import { createLocalOpenAIProvider, type LocalCallMetric } from "../routing/local-openai.ts";
 import { OMEGA_ROLE_BRIEFS, PEER_REVIEW_BRIEF, SYNTHESIS_BRIEF, CRITIC_RUBRICS, CRITIQUE_JSON_CONTRACT } from "./evolution-roles.ts";
@@ -26,7 +26,7 @@ export interface BrokeredEvolution {
     summary?: SynthesisEvidenceSummary,
   ) => Promise<SynthesisOutput>;
   /** Convert a synthesis variant into a unified diff (one model call, strict parse). */
-  implement: (prompt: string, variant: SynthesisVariant) => Promise<ImplementationDraft>;
+  implement: (prompt: string, variant: SynthesisVariant, options?: { attempt: number; fallback: boolean }) => Promise<ImplementationDraft>;
 }
 
 const FINDING_TYPES = new Set<FindingType>(["design", "performance", "reliability", "simplicity", "security", "other"]);
@@ -335,11 +335,11 @@ export const DEFAULT_DISPATCH_CAPS: Required<{ perRole: Record<DispatchStage, nu
   // implement: 4 variants x (initial + repair) = 8 total. The implementation
   // call is a single direct provider turn (no Omega continuation loop), so
   // one dispatch is one model call.
-  perRole: { proposal: 4, critique: 8, synthesis: 4, implement: 8 },
+  perRole: { proposal: 4, critique: 8, synthesis: 4, implement: 12 },
   // proposal: 5 roles x per-role cap. critique: 5 active x 4 critics
   // = 20 initial calls plus headroom for up to 8 repairs, so one
   // repaired critique cannot starve a later critic of its first call.
-  perStage: { proposal: 20, critique: 28, synthesis: 4, implement: 8 },
+  perStage: { proposal: 20, critique: 28, synthesis: 4, implement: 12 },
 };
 
 /**
@@ -440,6 +440,8 @@ export function createBrokeredEvolution(options: {
    * is not retried; the 300000 ms transport default is never waited out twice.
    */
   implementTimeoutMs?: number;
+  /** Provider for the explicit implementFallback route (same account pool). */
+  implementFallbackProvider?: ModelProvider;
 }): BrokeredEvolution {
   const { broker, provider, cwd } = options;
   const routes = options.routes ?? DEFAULT_ROUTES;
@@ -454,8 +456,8 @@ export function createBrokeredEvolution(options: {
   // Per-stage providers from the routing table; every route still goes
   // through the broker. LiteLLM is a routing/adapter layer, never a spend
   // authority.
-  const pricingFor = (stage: RouteStage): ModelPricing => {
-    const route = routes[stage];
+  const pricingFor = (stage: RouteStage, routeOverride?: RoutePolicy): ModelPricing => {
+    const route = routeOverride ?? routes[stage];
     if (route.pricing) {
       return {
         inputUsdPerToken: route.pricing.inputUsdPerToken,
@@ -486,8 +488,8 @@ export function createBrokeredEvolution(options: {
   let dispatchSeq = 0;
   const stageDispatches = new Map<DispatchStage, number>();
   const roleDispatches = new Map<string, number>();
-  const instrument = (stage: DispatchStage, routeStage: RouteStage, raw: ModelProvider): ModelProvider => {
-    const route = routes[routeStage];
+  const instrument = (stage: DispatchStage, routeStage: RouteStage, raw: ModelProvider, routeOverride?: RoutePolicy): ModelProvider => {
+    const route = routeOverride ?? routes[routeStage];
     return {
       ...raw,
       supports: raw.supports,
@@ -557,9 +559,8 @@ export function createBrokeredEvolution(options: {
   const synthProvider = stageProvider("synthesis");
   // The implementation stage reuses the synthesis route's backend/model (no
   // separate route entry yet) with its own dispatch bookkeeping and cap.
-  const implementProvider = (() => {
-    const route = routes.synthesis;
-    const pricing = pricingFor("synthesis");
+  const makeImplementProvider = (route: RoutePolicy, directRaw: ModelProvider): ModelProvider => {
+    const pricing = pricingFor("synthesis", route);
     let raw: ModelProvider;
     if (route.backend === "litellm") {
       raw = createLiteLLMProvider({ baseUrl: options.litellmBaseUrl ?? process.env.LITELLM_BASE_URL ?? "http://127.0.0.1:4000", route });
@@ -571,11 +572,15 @@ export function createBrokeredEvolution(options: {
         ...(options.localResponseFormat ? { responseFormat: options.localResponseFormat } : {}),
       });
     } else {
-      raw = provider;
+      raw = directRaw;
     }
     options.onRouteDecision?.({ stage: "implement", backend: route.backend, model: route.model, account: route.account, maxOutputTokens: route.maxOutputTokens });
-    return instrument("implement", "synthesis", brokeredProvider(raw, broker, "evolution-implement", { maxOutputTokens: route.maxOutputTokens, pricing }));
-  })();
+    return instrument("implement", "synthesis", brokeredProvider(raw, broker, "evolution-implement", { maxOutputTokens: route.maxOutputTokens, pricing }), route);
+  };
+  const implementProvider = makeImplementProvider(routes.synthesis, provider);
+  const implementFallbackProvider = routes.implementFallback && options.implementFallbackProvider
+    ? makeImplementProvider(routes.implementFallback, options.implementFallbackProvider)
+    : undefined;
 
   const implementSpec: ModelRequest["agent"] = {
     id: "implement-engineer",
@@ -711,12 +716,17 @@ export function createBrokeredEvolution(options: {
         }
       }
     },
-    implement: async (prompt, variant) => {
+    implement: async (prompt, variant, implementOptions) => {
       // One direct provider turn per call: the caller (evolution rounds) owns
       // the single repair attempt, so a JSON parse failure and an unapplicable
       // diff share one bounded loop and one dispatch cap. No Omega agent loop
       // (its continuation turn billed a second dispatch that stalled live).
-      const route = routes.synthesis;
+      const useFallback = implementOptions?.fallback === true;
+      const route = useFallback && routes.implementFallback ? routes.implementFallback : routes.synthesis;
+      const activeProvider = useFallback ? implementFallbackProvider : implementProvider;
+      if (!activeProvider) {
+        throw taggedError("provider_error", "implement fallback requested but no fallback provider is configured; refusing unmetered substitution", { retryable: false });
+      }
       const baseDiag = {
         stage: "implement" as const,
         variantKind: variant.kind,
@@ -736,7 +746,7 @@ export function createBrokeredEvolution(options: {
         truncation?: unknown;
       };
       try {
-        response = await implementProvider.generate({
+        response = await activeProvider.generate({
           agent: implementSpec,
           messages: [
             { role: "system", content: implementSpec.instructions },
@@ -744,7 +754,7 @@ export function createBrokeredEvolution(options: {
           ],
           tools: [],
           modalities: ["text"],
-          maxOutputTokens: routes.synthesis.maxOutputTokens,
+          maxOutputTokens: route.maxOutputTokens,
           reasoningEffort: "low",
           metadata: { variantKind: variant.kind },
           ...(callSignal ? { signal: callSignal } : {}),

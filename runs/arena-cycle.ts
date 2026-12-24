@@ -12,6 +12,7 @@ import { createGithubPrOps } from "../src/verification/github-pr.ts";
 import { attemptWinnerMerge, type MergeDecision } from "../src/verification/winner-merge.ts";
 import { buildImplementContext, IMPLEMENT_CONTEXT_MAX_FILES } from "../src/lab/candidate-implementer.ts";
 import { loadRoutes } from "../src/routing/model-routing.ts";
+import { requireRunEnv } from "../src/lab/run-env.ts";
 import type { SafetyBroker } from "../src/safety/broker.ts";
 import type { RunLog } from "../src/evidence/run-log.ts";
 import type { Forge } from "../src/forge/forge.ts";
@@ -48,7 +49,12 @@ export async function runArenaCycle(options: {
     sonarTimeoutMs: options.sonarTimeoutMs ?? 600_000,
     onEvent,
   });
+  requireRunEnv(process.env);
   const prOps = createGithubPrOps({ repoRoot });
+  const routes = loadRoutes();
+  const fallbackModel = routes.implementFallback?.model;
+  const allowed = (process.env.NIGHT_SHIFT_ALLOWED_MODELS ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+  if (fallbackModel && !allowed.includes(fallbackModel)) allowed.push(fallbackModel);
   const evolution = createBrokeredEvolution({
     broker: options.broker,
     provider: createGatewayProvider({
@@ -60,7 +66,15 @@ export async function runArenaCycle(options: {
       OMEGA_MODEL_FIRST_BYTE_TIMEOUT_MS: process.env.OMEGA_MODEL_FIRST_BYTE_TIMEOUT_MS ?? "600000",
     }),
     cwd: repoRoot,
-    routes: loadRoutes(),
+    routes,
+    ...(fallbackModel ? {
+      implementFallbackProvider: createGatewayProvider({
+        ...process.env,
+        OMEGA_MODEL: fallbackModel,
+        NIGHT_SHIFT_ALLOWED_MODELS: allowed.join(","),
+        OMEGA_MODEL_FIRST_BYTE_TIMEOUT_MS: process.env.OMEGA_MODEL_FIRST_BYTE_TIMEOUT_MS ?? "600000",
+      }),
+    } : {}),
     onDispatch: async (dispatch: RouteDispatch) => {
       await options.runLog.append(dispatch.outcome === "attempt" ? "route.dispatch" : `route.dispatch_${dispatch.outcome}`, dispatch as unknown as Record<string, unknown>);
     },

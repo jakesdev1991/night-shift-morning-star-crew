@@ -142,9 +142,9 @@ function roundsDeps(repoDir: string, base: string, implement: NonNullable<Evolut
     propose: async (role) => ({ summary: `${role} summary`, changes: [{ path: "src/b.ts", description: `${role} change` }], risks: [], evidenceRefs: ["src/b.ts"] }),
     critique: async () => ({ weaknesses: ["w"], missingConsiderations: [], citations: ["src/b.ts"], verdict: "challenge" as const }),
     synthesize: async (proposals) => ({ variants: fourVariants(proposals), originals: proposals }),
-    implement: async (prompt, variant) => {
+    implement: async (prompt, variant, options) => {
       prompts.push({ prompt, kind: variant.kind });
-      return implement(prompt, variant);
+      return implement(prompt, variant, options);
     },
     implementContextFor: async () => "--- src/b.ts ---\nexport const b = 1;\n",
     evaluate: async (candidate): Promise<CandidateEvaluation> => {
@@ -309,7 +309,7 @@ test("D: broker hard stop is fatal, not retried, leaves zero reservations, and a
   }
 });
 
-test("E: provider timeout is distinct, terminal for the variant, and settled in the broker", async () => {
+test("E: provider timeout is distinct, earns one fallback attempt, and settled in the broker", async () => {
   const repo = await gitFixture();
   const stateDir = await mkdtemp(join(tmpdir(), "arena-timeout-"));
   try {
@@ -333,16 +333,16 @@ test("E: provider timeout is distinct, terminal for the variant, and settled in 
     );
     const run = roundsDeps(repo.dir, repo.base, evo.implement);
     const result = await runOmegaEvolution(run.deps);
-    assert.equal(calls.filter((entry) => entry.kind === "standalone").length, 1, "a timed-out variant is not retried");
+    assert.equal(calls.filter((entry) => entry.kind === "standalone").length, 1, "fallback refused before dispatch when no fallback provider configured");
     assert.equal(calls.length, 4, "the other variants still run once");
     const candidate = run.candidates.find((entry) => entry.id === "candidate-standalone-1");
     assert.ok(candidate);
-    assert.match(candidate.implementationError ?? "", /^implementation timeout: /);
+    assert.match(candidate.implementationError ?? "", /fallback requested but no fallback provider/);
     assert.doesNotMatch(candidate.implementationError ?? "", /JSON|not a unified diff|schema/);
     const attempt = run.events.find((event) => event.type === "evolution.implement_attempt" && event.data.id === "candidate-standalone-1");
     assert.ok(attempt);
     assert.equal(attempt.data.errorCategory, "timeout");
-    assert.equal(attempt.data.retryable, false);
+    assert.notEqual(attempt.data.retryable, false, "timeout attempt is fallback-eligible");
     const diag = diagnostics.find((entry) => entry.variantKind === "standalone");
     assert.ok(diag);
     assert.equal(diag.category, "timeout");

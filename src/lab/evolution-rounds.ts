@@ -132,7 +132,7 @@ export interface EvolutionRoundsDeps {
    * When supplied, candidates carry a real patch (dry-run verified against the
    * base commit) instead of a description-only declaration.
    */
-  implement?: (prompt: string, variant: SynthesisVariant) => Promise<ImplementationDraft>;
+  implement?: (prompt: string, variant: SynthesisVariant, options?: { attempt: number; fallback: boolean }) => Promise<ImplementationDraft>;
   /** Base-commit source context for the implementation prompt. */
   implementContextFor?: (variant: SynthesisVariant, proposals: OmegaProposal[]) => Promise<string>;
   evaluate: (candidate: LabCandidate) => Promise<CandidateEvaluation>;
@@ -774,8 +774,10 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
       let failureCategory: string | undefined;
       let refused = false;
       let noRetry = false;
+      let fallbackUsed = false;
+      let useFallback = false;
       let promptChars = 0;
-      for (let attempt = 1; attempt <= 2 && !patch && !refused && !noRetry; attempt += 1) {
+      for (let attempt = 1; attempt <= 3 && !patch && !refused && !noRetry; attempt += 1) {
         try {
           const prompt = buildImplementPrompt({
             mission,
@@ -786,7 +788,7 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
             repairExcerpt: attempt > 1 ? failureExcerpt : undefined,
           });
           promptChars = prompt.length;
-          const draft = await deps.implement(prompt, variant);
+          const draft = await deps.implement(prompt, variant, { attempt, fallback: useFallback });
           if (!draft.patch.trim()) {
             // Explicit model refusal with a stated reason: retrying the same
             // complete sources would just bill another call.
@@ -842,12 +844,20 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
               ? "timeout"
               : "implementation_error";
           const retryable = typeof error === "object" && error !== null ? (error as { retryable?: unknown }).retryable : undefined;
-          // Timeouts and refusals are terminal for this variant: retrying a
-          // stalled provider call just repeats the stall and bills again.
-          if (retryable === false || failureCategory === "timeout") noRetry = true;
+          // A timeout earns exactly one fallback attempt on a different
+          // model (same pool, broker-metered); a second timeout, a refusal,
+          // or any non-timeout failure past attempt 2 is terminal. Bounded
+          // total: at most 3 dispatches per variant.
+          if (failureCategory === "timeout" && !fallbackUsed) {
+            fallbackUsed = true;
+            useFallback = true;
+          } else if (retryable === false || failureCategory === "timeout" || attempt >= 2) {
+            noRetry = true;
+          }
         }
         await emit("evolution.implement_attempt", {
           id, kind: variant.kind, attempt, ok: Boolean(patch), promptChars, contextChars: implContext.length,
+          fallback: useFallback && attempt > 1,
           ...(patch ? {} : {
             error: (failure ?? "no patch").slice(0, 300),
             excerptChars: failureExcerpt?.length ?? 0,
@@ -855,6 +865,8 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
             ...(noRetry ? { retryable: false } : {}),
           }),
         });
+        if (attempt >= 2 && failureCategory !== "timeout") noRetry = true;
+        if (attempt >= 3) noRetry = true;
       }
       if (patch) {
         candidates.push({ id, description, changedPaths, patch });
