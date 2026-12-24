@@ -237,7 +237,7 @@ export interface StreamingTimeouts {
 }
 
 export const DEFAULT_STREAMING_TIMEOUTS: Required<StreamingTimeouts> = {
-  connectMs: 15_000,
+  connectMs: 60_000, // proxy queueing exceeded 15s live 2026-12-24
   ttftMs: 180_000,
   idleMs: 180_000,
 };

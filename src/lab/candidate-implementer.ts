@@ -230,7 +230,7 @@ export async function buildImplementContext(options: {
     // Large files are sliced to declaration windows (raw lines, exact copy
     // for diff context) instead of feeding the whole file: full-file context
     // triggered reasoning spirals live 2026-12-24. Small files stay complete.
-    const SLICE_THRESHOLD = 9_000;
+    const SLICE_THRESHOLD = 24_000; // sliced context made Laguna decline live 2026-12-24; complete files within budget
     let shown = content; let label = "complete file";
     if (content.length > SLICE_THRESHOLD) {
       const lines = content.split("\n"); const keep = new Set<number>();
