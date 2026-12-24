@@ -490,3 +490,49 @@ test("implementation output failures are classified distinctly (empty/refusal/tr
     if (entry.refusal) assert.equal(diagnostics[0].refusal, entry.refusal);
   }
 });
+
+test("F: EMPTY_IMPLEMENTATION earns the fallback attempt instead of retrying the same lane", async () => {
+  const repo = await gitFixture();
+  try {
+    const seen: Array<{ kind: string; attempt: number; fallback: boolean }> = [];
+    const run = roundsDeps(repo.dir, repo.base, async (_prompt, variant, options) => {
+      seen.push({ kind: variant.kind, attempt: options?.attempt ?? 0, fallback: options?.fallback ?? false });
+      if (variant.kind !== "standalone") return { patch: "", summary: "declined for test" };
+      if (!options?.fallback) {
+        const error = new Error(
+          "EMPTY_IMPLEMENTATION: reasoning exhausted output cap, zero content (finish_reason=length)",
+        ) as Error & { category?: string; retryable?: boolean; fallbackEligible?: boolean };
+        error.category = "EMPTY_IMPLEMENTATION";
+        error.retryable = true;
+        error.fallbackEligible = true;
+        throw error;
+      }
+      return { patch: patchB(2), summary: "bump to 2 via fallback" };
+    });
+    const result = await runOmegaEvolution(run.deps);
+    const standalone = seen.filter((entry) => entry.kind === "standalone");
+    assert.deepEqual(
+      standalone,
+      [
+        { kind: "standalone", attempt: 1, fallback: false },
+        { kind: "standalone", attempt: 2, fallback: true },
+      ],
+      "one primary attempt, then exactly one fallback attempt",
+    );
+    const candidate = run.candidates.find((entry) => entry.id === "candidate-standalone-1");
+    assert.ok(candidate);
+    assert.equal(candidate.implementationError, undefined);
+    assert.deepEqual(candidate.changedPaths, ["src/b.ts"]);
+    const attemptEvents = run.events.filter(
+      (event) => event.type === "evolution.implement_attempt" && event.data.id === "candidate-standalone-1",
+    );
+    assert.equal(attemptEvents.length, 2);
+    assert.equal(attemptEvents[0].data.errorCategory, "EMPTY_IMPLEMENTATION");
+    assert.equal(attemptEvents[1].data.ok, true);
+    assert.equal(attemptEvents[1].data.fallback, true);
+    assert.equal(result.tournament.status, "selected");
+    assert.equal(result.tournament.winnerId, "candidate-standalone-1");
+  } finally {
+    await repo.cleanup();
+  }
+});

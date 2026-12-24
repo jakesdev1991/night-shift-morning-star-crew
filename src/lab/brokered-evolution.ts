@@ -676,7 +676,9 @@ export function createBrokeredEvolution(options: {
   const implementSpec: ModelRequest["agent"] = {
     id: "implement-engineer",
     name: "implement-engineer",
-    instructions: `${IMPLEMENT_BRIEF} Respond with ONLY a JSON object, no prose.`,
+    // Plain-diff contract (implement-output.ts): the system instruction must
+    // not contradict it by demanding JSON, which the parser rejects.
+    instructions: `${IMPLEMENT_BRIEF} Respond with ONLY the SUMMARY line and plain unified diff from the task contract. No JSON, no prose, no fences.`,
     model: implementProvider.id,
     tools: [],
     handoffs: [],
