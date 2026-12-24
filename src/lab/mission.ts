@@ -93,7 +93,7 @@ export async function runEvolutionMission(options: {
    * planner as the candidate source. The injected evaluator still decides;
    * measurement and gates, never the model, pick the winner.
    */
-  native?: Pick<EvolutionRoundsDeps, "propose" | "critique" | "synthesize" | "implement" | "implementContextFor"> & { evaluate?: EvolutionRoundsDeps["evaluate"] };
+  native?: Pick<EvolutionRoundsDeps, "propose" | "critique" | "synthesize" | "implement" | "implementContextFor" | "hasImplementFallback"> & { evaluate?: EvolutionRoundsDeps["evaluate"] };
   /** Finalization barrier: called before the mission returns or throws.
    * Use to drain broker reservations so accounting is complete. */
   settle?: () => Promise<{ drained: boolean; openReservations: number }>;
@@ -230,6 +230,7 @@ export async function runEvolutionMission(options: {
       synthesize: options.native.synthesize,
       implement: options.native.implement,
       implementContextFor: options.native.implementContextFor,
+      hasImplementFallback: options.native.hasImplementFallback,
       evaluate: options.native.evaluate ?? options.evaluate,
       maxCandidates: options.maxCandidates,
       onEvent: async (type, data) => { await nativeAudit.runLog.append(type, data); },

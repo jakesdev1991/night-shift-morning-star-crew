@@ -136,6 +136,7 @@ export interface EvolutionRoundsDeps {
    */
   implement?: (prompt: string, variant: SynthesisVariant, options?: { attempt: number; fallback: boolean }) => Promise<ImplementationDraft>;
   /** Base-commit source context for the implementation prompt. */
+  hasImplementFallback?: boolean;
   implementContextFor?: (variant: SynthesisVariant, proposals: OmegaProposal[]) => Promise<string>;
   evaluate: (candidate: LabCandidate) => Promise<CandidateEvaluation>;
   maxCandidates?: number;
@@ -918,6 +919,13 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
             ...(noRetry ? { retryable: false } : {}),
           }),
         });
+        // Content-accuracy failures (patch context mismatch) repair on the
+        // fallback model: same-lane repair repeated the exact context error
+        // live 2026-12-24, fallback model produced the applicable patch.
+        if (attempt === 1 && failureCategory === "invalid_patch" && !fallbackUsed && deps.hasImplementFallback) {
+          fallbackUsed = true;
+          useFallback = true;
+        }
         if (
           attempt >= 2 &&
           !lastErrorFallbackEligible &&

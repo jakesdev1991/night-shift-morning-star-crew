@@ -83,6 +83,7 @@ export async function runArenaCycle(options: {
       critique: evolution.critique,
       synthesize: evolution.synthesize,
       implement: evolution.implement,
+      hasImplementFallback: Boolean(routes.implementFallback),
       implementContextFor: (variant, proposals) =>
         buildImplementContext({ repoRoot, baseCommit: options.baseCommit, variant, proposals, maxFiles: options.maxImplementFiles ?? IMPLEMENT_CONTEXT_MAX_FILES }),
     },
