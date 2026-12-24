@@ -245,3 +245,15 @@ test("a patch editing an undeclared path is rejected and never retried", async (
     await repo.cleanup();
   }
 });
+
+test("off-by-one hunk counts reach evaluator and tournament via canonical normalized patch", async () => {
+  const repo = await gitFixture();
+  try {
+    const run = roundsDeps(repo.dir, repo.base, {
+      implement: async () => ({ patch: patchB(2).replace("@@ -1 +1 @@", "@@ -1,2 +1,1 @@"), summary: "bump" }),
+    });
+    const result = await runOmegaEvolution(run.deps);
+    assert.equal(result.tournament.status, "selected");
+    assert.ok(run.candidates.every((c) => c.patch?.includes("@@ -1,1 +1,1 @@")), "canonical recount reaches evaluator");
+  } finally { await repo.cleanup(); }
+});

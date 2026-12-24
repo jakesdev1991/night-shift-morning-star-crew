@@ -816,13 +816,17 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
             failure = `model declined to implement: ${draft.summary.trim() || "no reason given"}`;
             failureCategory = "refusal";
           } else {
-            const diffCheck = parseUnifiedDiff(draft.patch);
             const scopeCheck = parseImplementOutput("SUMMARY: " + (draft.summary || "candidate") + "\n" + draft.patch, { declaredPaths: variantDeclaredPaths });
+            // Canonical normalized patch end-to-end: hunk recount in
+            // parseImplementOutput must reach preview/candidate, not be
+            // discarded for the raw draft (external analysis 2026-12-24).
+            const canonicalPatch = scopeCheck.category === "VALID" ? scopeCheck.patch : draft.patch;
+            const diffCheck = parseUnifiedDiff(canonicalPatch);
             await emit("evolution.implement_evidence", { id, kind: variant.kind, attempt,
               ...implementEvidence({ original: draft.patch, parsed: scopeCheck, repairAttempted: attempt > 1 }) });
             const preview = diffCheck.diagnostics.length || scopeCheck.category === "OUT_OF_SCOPE"
               ? { ok: false as const, reason: (diffCheck.diagnostics.concat(scopeCheck.diagnostics).join("; ") || "malformed diff"), changedPaths: [] as string[] }
-              : await previewPatch({ repo: repoRoot, baseCommit: mission.baseCommit, patch: draft.patch });
+              : await previewPatch({ repo: repoRoot, baseCommit: mission.baseCommit, patch: canonicalPatch });
             if (preview.ok) {
               const undeclaredPaths = preview.changedPaths.filter((path) => !variantDeclaredPaths.includes(path));
               if (undeclaredPaths.length > 0) {
@@ -835,7 +839,7 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
                 failureExcerpt = draft.patch;
                 noRetry = true;
               } else {
-                patch = draft.patch;
+                patch = canonicalPatch;
                 changedPaths = preview.changedPaths;
                 summary = draft.summary;
                 failureCategory = undefined;
