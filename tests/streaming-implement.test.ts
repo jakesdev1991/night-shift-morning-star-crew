@@ -633,3 +633,9 @@ test("reasoning-without-content early abort is output_cap and fallback claim suc
   assert.equal(isStreamingFallbackEligible("empty_implementation"), true);
   empty.registry.claimFallback(res.metadata.correlationId);
 });
+
+test("total deadline aborts heartbeat-kept stream (armIdle must not clear it)", async () => {
+  const steps: Step[] = Array.from({ length: 40 }, () => ({ delayMs: 20, text: ": heartbeat\n\n" }));
+  const { p } = provider(steps, { calls: 0 }, { timeouts: { connectMs: 500, ttftMs: 5_000, idleMs: 5_000, totalMs: 120 } });
+  await assert.rejects(() => p.generate(request()), (e: unknown) => e instanceof StreamingImplementError && e.category === "idle_timeout");
+});
