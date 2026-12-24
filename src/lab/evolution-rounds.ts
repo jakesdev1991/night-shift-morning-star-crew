@@ -13,6 +13,7 @@ import {
 } from "./candidate-implementer.ts";
 import { previewPatch } from "./worktree.ts";
 import { sha256 } from "./candidate-attestation.ts";
+import { isStreamingFallbackEligible, type StreamingOutcomeCategory } from "../routing/streaming-implement.ts";
 import { TransactionalCheckpointStore } from "../persistence/transactional.ts";
 import { runBoundedPool, type ScheduledJob } from "./critique-scheduler.ts";
 import {
@@ -844,15 +845,21 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
               ? "timeout"
               : "implementation_error";
           const retryable = typeof error === "object" && error !== null ? (error as { retryable?: unknown }).retryable : undefined;
-          // A timeout or a truncated empty answer earns exactly one
-          // fallback attempt on a different model (same pool,
-          // broker-metered); reasoning models can burn the whole output
-          // cap thinking and return zero content (live 2026-12-24, every
-          // implement attempt truncated). Bounded: at most 3 dispatches.
-          if ((failureCategory === "timeout" || failureCategory === "truncated") && !fallbackUsed) {
+          // Terminal streaming outcomes earn exactly one fallback attempt
+          // on a different model (same pool, broker-metered):
+          // provider_error, idle/connect/TTFT timeouts, truncated, and
+          // output_cap, plus the legacy injected-transport "timeout".
+          // partial_disconnect (upstream state unknown) and cancelled
+          // (caller asked to stop) are never silently restarted, and
+          // content failures (invalid JSON/schema/patch) keep the repair
+          // attempt on the same lane instead. Bounded: at most 3 dispatches.
+          const fallbackEligible =
+            failureCategory === "timeout" ||
+            isStreamingFallbackEligible(failureCategory as StreamingOutcomeCategory);
+          if (fallbackEligible && !fallbackUsed) {
             fallbackUsed = true;
             useFallback = true;
-          } else if (retryable === false || failureCategory === "timeout" || failureCategory === "truncated" || attempt >= 2) {
+          } else if (retryable === false || fallbackEligible || attempt >= 2) {
             noRetry = true;
           }
         }
@@ -866,7 +873,11 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
             ...(noRetry ? { retryable: false } : {}),
           }),
         });
-        if (attempt >= 2 && failureCategory !== "timeout" && failureCategory !== "truncated") noRetry = true;
+        if (
+          attempt >= 2 &&
+          failureCategory !== "timeout" &&
+          !isStreamingFallbackEligible(failureCategory as StreamingOutcomeCategory)
+        ) noRetry = true;
         if (attempt >= 3) noRetry = true;
       }
       if (patch) {

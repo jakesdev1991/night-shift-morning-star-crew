@@ -3,6 +3,13 @@ import type { SafetyBroker } from "../safety/broker.ts";
 import { brokeredProvider, NIM_MODEL_PRICING, type ModelPricing } from "../crew/brokered-provider.ts";
 import { DEFAULT_ROUTES, assertAllRoutesLiteLLM, type RouteBackend, type RoutePolicy, type RouteSet, type RouteStage } from "../routing/model-routing.ts";
 import { createLiteLLMProvider, requireLiteLLMEnv } from "../routing/litellm.ts";
+import {
+  createStreamingImplementProvider,
+  StreamingDispatchRegistry,
+  StreamingImplementError,
+  type StreamingProgress,
+  type StreamingTimeouts,
+} from "../routing/streaming-implement.ts";
 import { LaneCircuitBreaker, type CircuitBreakerOptions } from "../routing/circuit-breaker.ts";
 import { OMEGA_ROLE_BRIEFS, PEER_REVIEW_BRIEF, SYNTHESIS_BRIEF, CRITIC_RUBRICS, CRITIQUE_JSON_CONTRACT } from "./evolution-roles.ts";
 import type { CritiqueFinding, FindingType } from "./critique-evidence.ts";
@@ -230,7 +237,32 @@ export type ImplementOutcomeCategory =
   | "invalid_patch"
   | "timeout"
   | "provider_error"
-  | "broker_hard_stop";
+  | "broker_hard_stop"
+  // Streaming implement transport outcomes (2026-12-24). "timeout" above is
+  // the legacy injected-transport category; the streaming transport reports
+  // which deadline actually fired.
+  | "idle_timeout"
+  | "connect_timeout"
+  | "ttft_timeout"
+  | "partial_disconnect"
+  | "output_cap"
+  | "cancelled";
+
+/**
+ * Categories that earn the one explicit fallback attempt: terminal outcomes
+ * where the upstream call is finished or aborted by us. partial_disconnect
+ * (upstream state unknown) and cancelled (caller asked to stop) are never
+ * silently restarted.
+ */
+export const IMPLEMENT_FALLBACK_CATEGORIES: ReadonlySet<ImplementOutcomeCategory> = new Set([
+  "timeout",
+  "truncated",
+  "provider_error",
+  "idle_timeout",
+  "connect_timeout",
+  "ttft_timeout",
+  "output_cap",
+]);
 
 /** Per-call implementation diagnostics recorded as evidence. Never contains the response body. */
 export interface ImplementCallDiagnostic {
@@ -249,9 +281,25 @@ export interface ImplementCallDiagnostic {
   outcome: "success" | "error";
   patchChars?: number;
   error?: string;
+  /** Streaming transport correlation/idempotency ID for this dispatch. */
+  correlationId?: string;
+  /** Reasoning chars streamed before the terminal outcome (never the text). */
+  reasoningChars?: number;
+  /** SHA-256 of the assembled content (never the content itself). */
+  contentSha256?: string;
+  fallbackEligible?: boolean;
+  /** Provider-reported usage as mapped for broker accounting. */
+  usage?: { inputTokens?: number; outputTokens?: number; reasoningTokens?: number; totalTokens?: number };
 }
 
-type TaggedError = Error & { category?: ImplementOutcomeCategory; retryable?: boolean; fatal?: boolean; excerpt?: string };
+type TaggedError = Error & {
+  category?: ImplementOutcomeCategory;
+  retryable?: boolean;
+  fatal?: boolean;
+  excerpt?: string;
+  correlationId?: string;
+  fallbackEligible?: boolean;
+};
 
 function taggedError(category: ImplementOutcomeCategory, message: string, options: { retryable?: boolean; fatal?: boolean } = {}): TaggedError {
   const error = new Error(message) as TaggedError;
@@ -436,6 +484,20 @@ export function createBrokeredEvolution(options: {
    * is not retried; the 300000 ms transport default is never waited out twice.
    */
   implementTimeoutMs?: number;
+  /**
+   * Streaming implement transport tuning (production path only; an injected
+   * litellmTransport keeps the legacy single-deadline behavior). Distinct
+   * connect/TTFT/idle deadlines replace the old overall timeout: a long
+   * reasoning pause with heartbeats survives, a genuine stall fails on the
+   * idle deadline. Defaults: connect 15s, TTFT and idle = implementTimeoutMs.
+   */
+  implementStreaming?: {
+    timeouts?: StreamingTimeouts;
+    maxStreamChars?: number;
+    onProgress?: (progress: StreamingProgress) => void;
+    /** Test seam: replaces global fetch for the streaming transport. */
+    fetchFn?: typeof fetch;
+  };
 }): BrokeredEvolution {
   const { broker, cwd } = options;
   const routes = options.routes ?? DEFAULT_ROUTES;
@@ -446,9 +508,42 @@ export function createBrokeredEvolution(options: {
   const breaker = new LaneCircuitBreaker(options.circuitBreaker);
   // Set by the startup preflight below, after pricing validation.
   let litellmBaseUrl = options.litellmBaseUrl ?? env.LITELLM_BASE_URL ?? "http://127.0.0.1:4000";
+  // One lifecycle registry shared by the implement provider and its
+  // fallback provider: fallback eligibility exists only after a terminal
+  // outcome, and one correlation ID claims at most one fallback.
+  const implementTimeoutMs = (() => {
+    const raw = options.implementTimeoutMs ?? Number(process.env.NIGHT_SHIFT_IMPLEMENT_TIMEOUT_MS);
+    const value = Number.isFinite(raw) && raw >= 1000 ? Math.floor(raw) : DEFAULT_IMPLEMENT_TIMEOUT_MS;
+    return value;
+  })();
+  const streamingRegistry = new StreamingDispatchRegistry();
   const transportFor = (route: RoutePolicy, stage: DispatchStage): ModelProvider => {
     const injected = options.litellmTransport;
     if (injected) return typeof injected === "function" ? injected(route, stage) : injected;
+    if (stage === "implement") {
+      // Implement ONLY streams; proposal/critique/synthesis keep the
+      // non-streaming provider below, unchanged.
+      return createStreamingImplementProvider({
+        baseUrl: litellmBaseUrl,
+        route,
+        env,
+        registry: streamingRegistry,
+        timeouts: {
+          connectMs: options.implementStreaming?.timeouts?.connectMs,
+          ttftMs: options.implementStreaming?.timeouts?.ttftMs ?? implementTimeoutMs,
+          idleMs: options.implementStreaming?.timeouts?.idleMs ?? implementTimeoutMs,
+        },
+        ...(options.implementStreaming?.maxStreamChars !== undefined
+          ? { maxStreamChars: options.implementStreaming.maxStreamChars }
+          : {}),
+        ...(options.implementStreaming?.onProgress
+          ? { onProgress: options.implementStreaming.onProgress }
+          : {}),
+        ...(options.implementStreaming?.fetchFn
+          ? { fetchFn: options.implementStreaming.fetchFn }
+          : {}),
+      });
+    }
     return createLiteLLMProvider({ baseUrl: litellmBaseUrl, route, env });
   };
   const ids = Object.fromEntries(OMEGA_ROLES.map((r) => [r, `omega-${r}`])) as Record<OmegaRole, string>;
@@ -491,11 +586,6 @@ export function createBrokeredEvolution(options: {
       }
     }
   }
-  const implementTimeoutMs = (() => {
-    const raw = options.implementTimeoutMs ?? Number(process.env.NIGHT_SHIFT_IMPLEMENT_TIMEOUT_MS);
-    const value = Number.isFinite(raw) && raw >= 1000 ? Math.floor(raw) : DEFAULT_IMPLEMENT_TIMEOUT_MS;
-    return value;
-  })();
   let dispatchSeq = 0;
   const stageDispatches = new Map<DispatchStage, number>();
   const roleDispatches = new Map<string, number>();
@@ -666,6 +756,11 @@ export function createBrokeredEvolution(options: {
     }
   };
 
+  // Last streaming correlation ID per variant kind, so a fallback dispatch
+  // can claim against the terminal outcome that earned it (duplicate
+  // fallback guard). Injected-transport calls have no correlation ID.
+  const lastImplementCorrelation = new Map<string, string>();
+
   return {
     propose: async (role, context) => {
       const prompt = `MISSION CONTEXT:\n${context}\n\nPropose your solution as JSON. Every changes path MUST be a file named in the MISSION CONTEXT above; invented paths are rejected. If you can name a concrete change, return {"summary":string,"changes":[{"path":string,"description":string}],"risks":string[],"evidenceRefs":string[]} with a NON-EMPTY changes array. If genuinely nothing is worth changing, return {"decline":true,"reason":string} — do not invent changes.`;
@@ -733,16 +828,46 @@ export function createBrokeredEvolution(options: {
         model: route.model,
         account: route.account,
       };
+      if (useFallback) {
+        const priorCorrelation = lastImplementCorrelation.get(variant.kind);
+        if (priorCorrelation) {
+          try {
+            streamingRegistry.claimFallback(priorCorrelation);
+          } catch (error) {
+            // Duplicate/ineligible fallback: refuse before dispatch. The
+            // upstream call may still be running, or this correlation ID
+            // already spent its one fallback attempt.
+            const message = error instanceof Error ? error.message : String(error);
+            await options.onImplementCall?.({
+              ...baseDiag,
+              latencyMs: 0,
+              contentChars: 0,
+              category: "provider_error",
+              outcome: "error",
+              error: message.slice(0, 300),
+              correlationId: priorCorrelation,
+              fallbackEligible: false,
+            });
+            throw taggedError("provider_error", message, { retryable: false });
+          }
+        }
+      }
       const startedAt = Date.now();
-      const callSignal = (() => {
-        try { return AbortSignal.timeout(implementTimeoutMs); } catch { return undefined; }
-      })();
+      // Production streaming carries its own connect/TTFT/idle deadlines;
+      // an overall AbortSignal.timeout would kill healthy long reasoning.
+      // The legacy overall deadline remains only for an injected transport.
+      const callSignal = options.litellmTransport
+        ? (() => {
+            try { return AbortSignal.timeout(implementTimeoutMs); } catch { return undefined; }
+          })()
+        : undefined;
       let response: {
         content?: unknown;
         raw?: unknown;
         metadata?: unknown;
         decline?: { kind?: string; providerReason?: string };
         truncation?: unknown;
+        usage?: { inputTokens?: number; outputTokens?: number; reasoningTokens?: number; totalTokens?: number };
       };
       try {
         response = await activeProvider.generate({
@@ -761,6 +886,36 @@ export function createBrokeredEvolution(options: {
       } catch (error) {
         const latencyMs = Date.now() - startedAt;
         const message = error instanceof Error ? error.message : String(error);
+        if (error instanceof StreamingImplementError) {
+          // Distinct streaming outcome: partial output survives as
+          // diagnostics (chars/hash) plus the bounded excerpt the repair
+          // flow already uses. Fallback eligibility is recorded, and the
+          // correlation ID is what a later fallback dispatch claims against.
+          const category = error.category as ImplementOutcomeCategory;
+          lastImplementCorrelation.set(variant.kind, error.correlationId);
+          await options.onImplementCall?.({
+            ...baseDiag,
+            latencyMs,
+            contentChars: error.diagnostics.contentChars,
+            reasoningChars: error.diagnostics.reasoningChars,
+            contentSha256: error.diagnostics.contentSha256,
+            ...(error.diagnostics.finishReason ? { finishReason: error.diagnostics.finishReason } : {}),
+            ...(error.diagnostics.servedModel ? { servedModel: error.diagnostics.servedModel } : {}),
+            ...(error.diagnostics.usage ? { usage: error.diagnostics.usage } : {}),
+            category,
+            outcome: "error",
+            error: message.slice(0, 300),
+            correlationId: error.correlationId,
+            fallbackEligible: error.fallbackEligible,
+          });
+          const failure = taggedError(category, message, {
+            retryable: error.fallbackEligible,
+          }) as TaggedError;
+          failure.correlationId = error.correlationId;
+          failure.fallbackEligible = error.fallbackEligible;
+          if (error.excerpt) failure.excerpt = error.excerpt;
+          throw failure;
+        }
         const brokerFatal = fatal(error) as TaggedError;
         const timeout = isTimeoutError(error);
         const category: ImplementOutcomeCategory = brokerFatal.fatal ? "broker_hard_stop" : timeout ? "timeout" : "provider_error";
@@ -791,6 +946,14 @@ export function createBrokeredEvolution(options: {
       const refusal = decline
         ? `${decline.kind ?? "decline"}${decline.providerReason ? `:${decline.providerReason}` : ""}`
         : undefined;
+      const streamMeta = (response.metadata ?? {}) as {
+        correlationId?: unknown;
+        reasoningChars?: unknown;
+        contentSha256?: unknown;
+        outcomeCategory?: unknown;
+      };
+      const correlationId = typeof streamMeta.correlationId === "string" ? streamMeta.correlationId : undefined;
+      if (correlationId) lastImplementCorrelation.set(variant.kind, correlationId);
       const diagBase = {
         ...baseDiag,
         latencyMs,
@@ -798,6 +961,10 @@ export function createBrokeredEvolution(options: {
         ...(finishReason ? { finishReason } : {}),
         ...(servedModel ? { servedModel } : {}),
         ...(refusal ? { refusal } : {}),
+        ...(correlationId ? { correlationId } : {}),
+        ...(typeof streamMeta.reasoningChars === "number" ? { reasoningChars: streamMeta.reasoningChars } : {}),
+        ...(typeof streamMeta.contentSha256 === "string" ? { contentSha256: streamMeta.contentSha256 } : {}),
+        ...(response.usage ? { usage: response.usage } : {}),
       };
       const failWith = async (
         category: ImplementOutcomeCategory,
@@ -811,7 +978,11 @@ export function createBrokeredEvolution(options: {
           outcome: "error",
           error: message.slice(0, 300),
         });
-        const failure = taggedError(category, message, { retryable: failOptions.retryable }) as TaggedError & { excerpt?: string };
+        const failure = taggedError(category, message, { retryable: failOptions.retryable }) as TaggedError;
+        if (correlationId) failure.correlationId = correlationId;
+        if (failOptions.extra?.fallbackEligible !== undefined) {
+          failure.fallbackEligible = failOptions.extra.fallbackEligible;
+        }
         // Attach the offending model output so the single repair attempt can
         // show the model what it actually emitted instead of retrying blind.
         if (failOptions.excerpt && text.trim()) failure.excerpt = text;
@@ -823,11 +994,20 @@ export function createBrokeredEvolution(options: {
           extra: { refusal },
         });
       }
-      if (!text.trim()) {
-        const truncated = isTruncated(finishReason, response);
+      if (isTruncated(finishReason, response)) {
+        // finish_reason=length is truncation, never success — even when the
+        // partial text happens to parse. Usage was already committed by the
+        // broker from the returned response; this earns the fallback attempt.
         return failWith(
-          truncated ? "truncated" : "empty",
-          `${truncated ? "implementation truncated" : "implementation empty response"}: model returned no content (finish_reason=${finishReason ?? "unknown"}, chars=0)`,
+          "truncated",
+          `implementation truncated: finish_reason=${finishReason ?? "length"} (chars=${text.length})`,
+          { retryable: true, excerpt: true, extra: { fallbackEligible: true } },
+        );
+      }
+      if (!text.trim()) {
+        return failWith(
+          "empty",
+          `implementation empty response: model returned no content (finish_reason=${finishReason ?? "unknown"}, chars=0)`,
           { retryable: true },
         );
       }
@@ -836,13 +1016,6 @@ export function createBrokeredEvolution(options: {
         rawObject = EXTRACTORS.object(text);
       } catch (error) {
         const reason = (error as Error).message;
-        if (isTruncated(finishReason, response)) {
-          return failWith(
-            "truncated",
-            `implementation truncated: ${reason} (finish_reason=${finishReason ?? "unknown"}, chars=${text.length})`,
-            { retryable: true, excerpt: true },
-          );
-        }
         return failWith(
           "invalid_json",
           `implementation invalid JSON: ${reason} (finish_reason=${finishReason ?? "unknown"}, chars=${text.length})`,
