@@ -13,6 +13,11 @@ import { createEvidenceCapsule, verifyEvidenceCapsule } from "./evidence/capsule
  */
 
 const command = process.argv[2] ?? "status";
+if (command === "doctor") {
+  const { bwrapAvailable } = await import("./execution/sandbox.ts");
+  console.log(JSON.stringify({ node: process.version, bwrap: bwrapAvailable(), sandboxRequired: true, unsandboxedOptOut: process.env.NIGHT_SHIFT_ALLOW_UNSANDBOXED === "1" }, null, 2));
+  process.exit(bwrapAvailable() ? 0 : 1);
+}
 
 function broker(): SafetyBroker {
   return SafetyBroker.fromEnv();
