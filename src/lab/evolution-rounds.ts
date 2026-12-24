@@ -534,13 +534,29 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
       throw new Error("evolution aborted: critique stage cancelled by signal");
     }
   }
-  const coverageProblems = active.flatMap((proposal) => {
-    const count = critiques.filter((critique) => critique.proposalId === proposal.id).length;
-    return count < minCritiquesPerProposal
-      ? [`proposal ${proposal.id} received only ${count}/4 successful critiques; minimum is ${minCritiquesPerProposal}`]
-      : [];
-  });
-  const citationProblems = (await Promise.all(critiques.map((critique) => validateCritique(critique, repoRoot)))).flat();
+  // Quorum drop-and-continue: a proposal that misses critic quorum (or
+  // whose critiques fail citation validation) drops out with an audited
+  // event instead of aborting the whole cycle; survivors advance.
+  const survivingActive: typeof active = [];
+  const droppedForQuorum: string[] = [];
+  for (const proposal of active) {
+    const proposalCritiques = critiques.filter((c) => c.proposalId === proposal.id);
+    const invalidCitations = (await Promise.all(proposalCritiques.map((c) => validateCritique(c, repoRoot)))).flat();
+    if (proposalCritiques.length < minCritiquesPerProposal || invalidCitations.length > 0) {
+      const reason = proposalCritiques.length < minCritiquesPerProposal
+        ? `received only ${proposalCritiques.length}/4 successful critiques (minimum ${minCritiquesPerProposal})`
+        : invalidCitations.join("; ");
+      droppedForQuorum.push(`${proposal.id}: ${reason}`);
+      await emit("evolution.proposal_quorum_failed", { proposalId: proposal.id, reason });
+      continue;
+    }
+    survivingActive.push(proposal);
+  }
+  if (survivingActive.length < 1) {
+    throw new Error(`peer review rejected all proposals: ${droppedForQuorum.join("; ")}`);
+  }
+  const survivingIds = new Set(survivingActive.map((p) => p.id));
+  critiques = critiques.filter((c) => survivingIds.has(c.proposalId));
 
   // PR5 — evidence validation + finding classification. The critique model is
   // advisory: model citations are audited against repository source, stale or
@@ -613,14 +629,14 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
     }
     critique.citations = kept;
   }
+  const citationProblems: string[] = [];
   for (const critique of critiques) {
     for (const problem of validateCritique(critique, repoRoot)) {
       if (!citationProblems.includes(problem)) citationProblems.push(problem);
     }
   }
-  const peerReviewProblems = [...coverageProblems, ...citationProblems];
-  if (peerReviewProblems.length) {
-    throw new Error(`peer review rejected: ${peerReviewProblems.join("; ")}`);
+  if (citationProblems.length) {
+    throw new Error(`peer review rejected: ${citationProblems.join("; ")}`);
   }
 
   // Independent verification is the only path to CONFIRMED / CONTRADICTED.
@@ -669,7 +685,7 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
   let synthesis: SynthesisOutput;
   let reused = false;
   const priorSynthesis = state.synthesis;
-  if (priorSynthesis !== undefined && JSON.stringify(priorSynthesis.originals) === JSON.stringify(active)) {
+  if (priorSynthesis !== undefined && JSON.stringify(priorSynthesis.originals) === JSON.stringify(survivingActive)) {
     synthesis = priorSynthesis;
     reused = true;
   } else {
@@ -678,18 +694,18 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
     // builder is wired; otherwise the shared context as before.
     const synthesisContext = deps.roleContext
       ? await deps.roleContext({
-        stage: "synthesize", role: "architect", goal: deps.mission.goal, activeProposalCount: active.length,
-        proposals: active, critiques, signal: deps.signal,
+        stage: "synthesize", role: "architect", goal: deps.mission.goal, activeProposalCount: survivingActive.length,
+        proposals: survivingActive, critiques, signal: deps.signal,
       })
       : context;
-    synthesis = await deps.synthesize(active, critiques, synthesisContext, evidenceSummary);
-    if (JSON.stringify(synthesis.originals) !== JSON.stringify(active)) {
+    synthesis = await deps.synthesize(survivingActive, critiques, synthesisContext, evidenceSummary);
+    if (JSON.stringify(synthesis.originals) !== JSON.stringify(survivingActive)) {
       throw new Error("synthesis must preserve the original proposals verbatim");
     }
   }
   // Provenance: all four distinct strategy variants must be present, and
   // every parent must be a real active proposal.
-  const proposalIds = new Set(active.map((p) => p.id));
+  const proposalIds = new Set(survivingActive.map((p) => p.id));
   const requiredVariantKinds = ["standalone", "synthesized", "minimal-risk", "high-impact"];
   const variantKinds = synthesis.variants.map((variant) => variant.kind);
   if (variantKinds.length !== requiredVariantKinds.length ||
@@ -749,7 +765,7 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
       const variantDeclaredPaths = declaredPaths(variant);
       let implContext: string;
       try {
-        implContext = deps.implementContextFor ? await deps.implementContextFor(variant, active) : context;
+        implContext = deps.implementContextFor ? await deps.implementContextFor(variant, survivingActive) : context;
       } catch (error) {
         if (!(error instanceof ImplementScopeError)) throw error;
         // Fail closed BEFORE dispatch: the variant's declared files cannot be
@@ -786,7 +802,7 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
           const prompt = buildImplementPrompt({
             mission,
             variant,
-            proposals: active,
+            proposals: survivingActive,
             sourceContext: implContext,
             repair: attempt > 1 ? failure : undefined,
             repairExcerpt: attempt > 1 ? failureExcerpt : undefined,
@@ -929,7 +945,7 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
   });
 
   await emit("evolution.tournament", { status: tournament.status, winner: tournament.winnerId, decisions: tournament.candidates.map((c) => `${c.candidate.id}:${c.decision}`) });
-  return { proposals, activeProposals: active, critiques, synthesis, tournament };
+  return { proposals, activeProposals: survivingActive, critiques, synthesis, tournament };
   } catch (error) {
     await emit("evolution.failed", { error: error instanceof Error ? error.message : String(error) });
     throw error;

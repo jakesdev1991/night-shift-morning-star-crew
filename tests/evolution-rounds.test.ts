@@ -172,12 +172,40 @@ test("fabricated, traversal, and out-of-range file citations are rejected", asyn
 
 test("peer review enforces a per-proposal quorum", async () => {
   const deps = makeDeps({
-    critique: async (critic) => {
-      if (critic === "adversarial" || critic === "reliability") throw new Error("critic unavailable");
+    critique: async () => { throw new Error("critic unavailable"); },
+  });
+  await assert.rejects(() => runOmegaEvolution(deps), /peer review rejected all proposals: .*received only 0\/4 successful critiques/);
+});
+
+test("quorum drop-and-continue: one proposal losing two critics drops, survivors synthesize", async () => {
+  const events: Array<{ type: string; data: Record<string, unknown> }> = [];
+  let synthesisParents: string[] = [];
+  const base = makeDeps();
+  const deps = makeDeps({
+    critique: async (critic, proposal) => {
+      if (proposal.role === "reliability" && (critic === "architect" || critic === "adversarial")) {
+        throw new Error("critic timeout");
+      }
       return { weaknesses: ["claim"], missingConsiderations: [], citations: ["src/lab/evolution-rounds.ts"], verdict: "challenge" };
     },
+    synthesize: async (proposals, critiques, context, summary) => {
+      synthesisParents = proposals.map((p) => p.id);
+      return base.synthesize(proposals, critiques, context, summary);
+    },
+    onEvent: (type, data) => { events.push({ type, data }); },
   });
-  await assert.rejects(() => runOmegaEvolution(deps), /received only 2\/4 successful critiques/);
+  const result = await runOmegaEvolution(deps);
+  assert.equal(result.activeProposals.length, 4);
+  assert.ok(!result.activeProposals.some((p) => p.id === "proposal-reliability"));
+  assert.equal(result.critiques.length, 16);
+  assert.ok(result.critiques.every((c) => c.proposalId !== "proposal-reliability"));
+  assert.deepEqual(synthesisParents, result.activeProposals.map((p) => p.id));
+  assert.deepEqual(result.synthesis.originals.map((p) => p.id), synthesisParents);
+  const dropped = events.filter((e) => e.type === "evolution.proposal_quorum_failed");
+  assert.equal(dropped.length, 1);
+  assert.equal(dropped[0].data.proposalId, "proposal-reliability");
+  assert.match(String(dropped[0].data.reason), /received only 2\/4 successful critiques \(minimum 3\)/);
+  assert.equal(result.tournament.status, "selected");
 });
 
 test("mandatory audit sink failure aborts the mission", async () => {
@@ -296,8 +324,18 @@ test("peer review quorum is configurable and bounds-checked", async () => {
       return { weaknesses: ["claim"], missingConsiderations: [], citations: ["src/lab/evolution-rounds.ts"], verdict: "challenge" };
     },
     minCritiquesPerProposal: 4,
+    synthesize: async (proposals) => ({
+      variants: [
+        { kind: "standalone", description: "x", parentProposalIds: proposals.map((p) => p.id), retained: [], discarded: [], combined: [], rationale: "r" },
+        { kind: "synthesized", description: "x", parentProposalIds: proposals.map((p) => p.id), retained: [], discarded: [], combined: [], rationale: "r" },
+        { kind: "minimal-risk", description: "x", parentProposalIds: proposals.map((p) => p.id), retained: [], discarded: [], combined: [], rationale: "r" },
+        { kind: "high-impact", description: "x", parentProposalIds: proposals.map((p) => p.id), retained: [], discarded: [], combined: [], rationale: "r" },
+      ],
+      originals: proposals,
+    }),
   });
-  await assert.rejects(() => runOmegaEvolution(deps), /received only 3\/4 successful critiques/);
+  const strict = await runOmegaEvolution(deps);
+  assert.deepEqual(strict.activeProposals.map((p) => p.id), ["proposal-adversarial"]);
   await assert.rejects(() => runOmegaEvolution(makeDeps({ minCritiquesPerProposal: 0 })), /must be an integer in \[1, 4\]/);
   await assert.rejects(() => runOmegaEvolution(makeDeps({ minCritiquesPerProposal: 5 })), /must be an integer in \[1, 4\]/);
 });
