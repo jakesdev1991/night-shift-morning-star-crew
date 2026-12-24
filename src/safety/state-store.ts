@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 /**
@@ -23,11 +23,27 @@ export function loadJsonState<T>(path: string): T | null {
   }
 }
 
-export function saveJsonState(path: string, state: unknown): void {
+/** Cross-process exclusive lock (mkdir is atomic); stale locks expire. */
+export function withStateLock<T>(path: string, fn: () => T): T {
   mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.tmp`;
-  writeFileSync(tmp, JSON.stringify(state, null, 2), "utf8");
-  renameSync(tmp, path);
+  const lock = `${path}.lock`;
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    try { mkdirSync(lock); break; }
+    catch {
+      if (Date.now() > deadline) { rmSync(lock, { recursive: true, force: true }); continue; }
+      const until = Date.now() + 10; while (Date.now() < until) { /* spin */ }
+    }
+  }
+  try { return fn(); } finally { rmSync(lock, { recursive: true, force: true }); }
+}
+
+export function saveJsonState(path: string, state: unknown): void {
+  withStateLock(path, () => {
+    const tmp = `${path}.tmp.${process.pid}`;
+    writeFileSync(tmp, JSON.stringify(state, null, 2), "utf8");
+    renameSync(tmp, path);
+  });
 }
 
 export function defaultStatePath(env: NodeJS.ProcessEnv = process.env): string {

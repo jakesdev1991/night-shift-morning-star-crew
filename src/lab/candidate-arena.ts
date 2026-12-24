@@ -24,6 +24,7 @@ import { attestationEvidence, sha256, type CandidateAttestation } from "./candid
 import type { CandidateEvaluation, LabCandidate, LabGate } from "./tournament.ts";
 import { reviewDiff } from "../verification/diff-review.ts";
 import { PATCH_APPLY_MODES } from "./worktree.ts";
+import { resolveSandbox, sandboxCommand } from "../execution/sandbox.ts";
 import type { SonarVerification } from "../verification/candidate-sonar.ts";
 
 const execFileAsync = promisify(execFile);
@@ -79,7 +80,7 @@ export function candidateScores(changedPaths: string[], addedLines: number, remo
   return {
     maintainability: round3(clamp01(1 - changedPaths.length / 8)),
     simplicity: round3(clamp01(1 - changedLines / 80)),
-    impact: round3(clamp01(changedLines / 40)),
+    impact: round3(clamp01(changedPaths.length / 4)), // breadth, not line count: a 2-line security fix is not low-impact
   };
 }
 
@@ -107,11 +108,20 @@ export function buildCandidatePrBody(options: {
 }
 
 /** Default real check runner: typecheck then tests with the absolute npm binary. */
+/** Env allowlist for untrusted candidate code: never provider credentials. */
+export function candidateCheckEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = { HOME: "/tmp", TMPDIR: "/tmp", CI: "1", npm_config_cache: "/tmp/.npm" };
+  for (const key of ["PATH", "LANG", "LC_ALL", "TERM"]) if (env[key] !== undefined) out[key] = env[key];
+  return out;
+}
+
 export async function runCandidateChecks(worktree: string): Promise<CheckOutcome> {
   const npm = resolveBinary("npm");
+  const mode = resolveSandbox(undefined); // fail closed if bwrap unavailable
   const step = async (args: string[], timeoutMs: number): Promise<{ ok: boolean; exitCode: number | null; output: string }> => {
     try {
-      const result = await execFileAsync(npm, args, { cwd: worktree, timeout: timeoutMs, maxBuffer: 8_000_000, env: process.env });
+      const cmd = mode === "bwrap" ? sandboxCommand(worktree, npm, args) : { file: npm, args };
+      const result = await execFileAsync(cmd.file, cmd.args, { cwd: worktree, timeout: timeoutMs, maxBuffer: 8_000_000, env: candidateCheckEnv() });
       return { ok: true, exitCode: 0, output: `${result.stdout}${result.stderr}` };
     } catch (error) {
       const failure = error as { code?: unknown; stdout?: string; stderr?: string; killed?: boolean };

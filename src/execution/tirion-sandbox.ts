@@ -25,8 +25,9 @@ export function buildTirionSandboxPrefix(worktree: string, options: { allowNetwo
     "--tmpfs", home,
     "--bind", worktree, worktree,
     "--dev-bind", "/dev", "/dev",
-    "--proc", "/proc",
     "--die-with-parent",
+    "--unshare-pid",
+    "--unshare-ipc",
     "--chdir", worktree,
   ];
   if (options.allowNetwork === false) args.push("--unshare-net");
