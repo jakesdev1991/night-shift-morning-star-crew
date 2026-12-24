@@ -114,6 +114,14 @@ export { createSandboxedTirionExecutor, buildTirionSandboxArgs, buildTirionSandb
 export { loadRoutes, parseRoutes, DEFAULT_ROUTES, assertAllRoutesLiteLLM, ALIAS_ACCOUNTS } from "./routing/model-routing.ts";
 export type { RouteSet, RoutePolicy, RouteStage, RouteBackend, AccountPool } from "./routing/model-routing.ts";
 export { createLiteLLMProvider, lintLitellmProxyConfig, assertLiteLLMBaseUrl, litellmEnvIssues, requireLiteLLMEnv, DEFAULT_LITELLM_CONFIG_PATH } from "./routing/litellm.ts";
+export {
+  createStreamingImplementProvider, StreamingDispatchRegistry, StreamingImplementError,
+  isStreamingFallbackEligible, mapStreamingUsage, DEFAULT_STREAMING_TIMEOUTS, DEFAULT_MAX_STREAM_CHARS,
+} from "./routing/streaming-implement.ts";
+export type {
+  StreamingOutcomeCategory, StreamingDiagnostics, StreamingProgress, StreamingTimeouts,
+  StreamingImplementOptions, StreamingUsage,
+} from "./routing/streaming-implement.ts";
 export type { LiteLLMEnv, LiteLLMOptions } from "./routing/litellm.ts";
 export { LaneCircuitBreaker, CircuitOpenError } from "./routing/circuit-breaker.ts";
 export type { CircuitBreakerOptions, CircuitBreakerState } from "./routing/circuit-breaker.ts";
