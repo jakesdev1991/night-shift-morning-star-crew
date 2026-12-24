@@ -4,7 +4,6 @@
  * diff review, candidate-bound Sonar verification via a draft PR, and the
  * winner merge decision. Used by the six-hour and arena smoke runners.
  */
-import { createGatewayProvider } from "../src/crew/omega.ts";
 import { createBrokeredEvolution, type RouteDispatch } from "../src/lab/brokered-evolution.ts";
 import { runEvolutionMission, type MissionRun } from "../src/lab/mission.ts";
 import { createLiveCandidateArena } from "../src/lab/arena-wiring.ts";
@@ -52,31 +51,17 @@ export async function runArenaCycle(options: {
   requireRunEnv(process.env);
   const prOps = createGithubPrOps({ repoRoot });
   const routes = loadRoutes();
-  const fallbackModel = routes.implementFallback?.model;
-  const allowed = (process.env.NIGHT_SHIFT_ALLOWED_MODELS ?? "").split(",").map((x) => x.trim()).filter(Boolean);
-  if (fallbackModel && !allowed.includes(fallbackModel)) allowed.push(fallbackModel);
+  // LiteLLM is the definitive router (PR #88): brokered evolution builds a
+  // real proxy provider per route itself. The legacy gateway provider was
+  // removed; passing one here broke cycle startup live 2026-12-24.
+  process.env.OMEGA_MODEL_FIRST_BYTE_TIMEOUT_MS ??= "600000";
   const evolution = createBrokeredEvolution({
     broker: options.broker,
-    provider: createGatewayProvider({
-      ...process.env,
-      // The implementation prompt holds base-commit sources and needs the
-      // reasoning model longer than the 240s default before its first streamed
-      // byte; a live implementation call stalled at 240s (2026-12-23). Other
-      // stages keep their own job timeouts, so this only raises the ceiling.
-      OMEGA_MODEL_FIRST_BYTE_TIMEOUT_MS: process.env.OMEGA_MODEL_FIRST_BYTE_TIMEOUT_MS ?? "600000",
-    }),
     cwd: repoRoot,
     routes,
-    ...(fallbackModel ? {
-      implementFallbackProvider: createGatewayProvider({
-        ...process.env,
-        OMEGA_MODEL: fallbackModel,
-        NIGHT_SHIFT_ALLOWED_MODELS: allowed.join(","),
-        OMEGA_MODEL_FIRST_BYTE_TIMEOUT_MS: process.env.OMEGA_MODEL_FIRST_BYTE_TIMEOUT_MS ?? "600000",
-      }),
-    } : {}),
+    env: process.env,
     onDispatch: async (dispatch: RouteDispatch) => {
-      await options.runLog.append(dispatch.outcome === "attempt" ? "route.dispatch" : `route.dispatch_${dispatch.outcome}`, dispatch as unknown as Record<string, unknown>);
+      await options.runLog.append(dispatch.outcome === "attempt" ? "route.dispatch" : "route.dispatch_" + dispatch.outcome, dispatch as unknown as Record<string, unknown>);
     },
     onImplementCall: async (diagnostic) => {
       await options.runLog.append("evolution.implement_response", diagnostic as unknown as Record<string, unknown>);
