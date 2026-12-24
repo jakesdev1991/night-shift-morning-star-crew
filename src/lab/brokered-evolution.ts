@@ -16,7 +16,8 @@ import type { CritiqueFinding, FindingType } from "./critique-evidence.ts";
 import { formatSynthesisEvidence, type SynthesisEvidenceSummary } from "./findings.ts";
 import type { OmegaRole, OmegaProposal, PeerCritique, SynthesisOutput, SynthesisVariant } from "./evolution-rounds.ts";
 import { OMEGA_ROLES } from "./evolution-rounds.ts";
-import { parseImplementation, IMPLEMENT_BRIEF, type ImplementationDraft } from "./candidate-implementer.ts";
+import { IMPLEMENT_BRIEF, type ImplementationDraft } from "./candidate-implementer.ts";
+import { implementBudgets, parseImplementOutput, implementEvidence } from "./implement-output.ts";
 
 export interface BrokeredEvolution {
   propose: (role: OmegaRole, context: string) => Promise<Omit<OmegaProposal, "id" | "role">>;
@@ -230,6 +231,7 @@ export const DEFAULT_IMPLEMENT_TIMEOUT_MS = 180_000;
 export type ImplementOutcomeCategory =
   | "success"
   | "empty"
+  | "EMPTY_IMPLEMENTATION"
   | "refusal"
   | "truncated"
   | "invalid_json"
@@ -878,9 +880,9 @@ export function createBrokeredEvolution(options: {
           ],
           tools: [],
           modalities: ["text"],
-          maxOutputTokens: route.maxOutputTokens,
+          maxOutputTokens: implementBudgets(route.maxOutputTokens).totalOutputTokens,
           reasoningEffort: "low",
-          metadata: { variantKind: variant.kind },
+          metadata: { variantKind: variant.kind, reasoningBudgetTokens: implementBudgets(route.maxOutputTokens).reasoningTokens, deliverableBudgetTokens: implementBudgets(route.maxOutputTokens).deliverableTokens },
           ...(callSignal ? { signal: callSignal } : {}),
         });
       } catch (error) {
@@ -994,6 +996,11 @@ export function createBrokeredEvolution(options: {
           extra: { refusal },
         });
       }
+      if (isTruncated(finishReason, response) && !text.trim()) {
+        return failWith("EMPTY_IMPLEMENTATION",
+          "EMPTY_IMPLEMENTATION: reasoning exhausted output cap, zero content (finish_reason=" + (finishReason ?? "length") + ")",
+          { retryable: true, extra: { fallbackEligible: true } });
+      }
       if (isTruncated(finishReason, response)) {
         // finish_reason=length is truncation, never success — even when the
         // partial text happens to parse. Usage was already committed by the
@@ -1004,42 +1011,34 @@ export function createBrokeredEvolution(options: {
           { retryable: true, excerpt: true, extra: { fallbackEligible: true } },
         );
       }
-      if (!text.trim()) {
-        return failWith(
-          "empty",
-          `implementation empty response: model returned no content (finish_reason=${finishReason ?? "unknown"}, chars=0)`,
-          { retryable: true },
-        );
+      const parsed = parseImplementOutput(text, {
+        reasoningChars: typeof streamMeta.reasoningChars === "number" ? streamMeta.reasoningChars : undefined,
+        reasoningTokens: response.usage?.reasoningTokens,
+      });
+      const evidence = implementEvidence({
+        original: text, parsed,
+        reasoningTokens: response.usage?.reasoningTokens,
+        deliverableTokens: response.usage?.outputTokens,
+      });
+      if (parsed.category === "EMPTY_IMPLEMENTATION") {
+        return failWith("EMPTY_IMPLEMENTATION",
+          "EMPTY_IMPLEMENTATION: " + parsed.diagnostics.join("; "),
+          { retryable: true, extra: { fallbackEligible: true } });
       }
-      let rawObject: unknown;
-      try {
-        rawObject = EXTRACTORS.object(text);
-      } catch (error) {
-        const reason = (error as Error).message;
-        return failWith(
-          "invalid_json",
-          `implementation invalid JSON: ${reason} (finish_reason=${finishReason ?? "unknown"}, chars=${text.length})`,
-          { retryable: true, excerpt: true },
-        );
+      if (parsed.category === "DECLINED") {
+        await options.onImplementCall?.({ ...diagBase, category: "refusal", outcome: "error", error: parsed.summary.slice(0,300) });
+        return { patch: "", summary: parsed.summary };
       }
-      try {
-        const draft = parseImplementation(rawObject);
-        await options.onImplementCall?.({
-          ...diagBase,
-          category: "success",
-          outcome: "success",
-          patchChars: draft.patch.length,
-        });
-        return draft;
-      } catch (error) {
-        const reason = (error as Error).message;
-        const isPatchShape = /not a unified diff|exceeds 200000/.test(reason);
-        return failWith(
-          isPatchShape ? "invalid_patch" : "invalid_schema",
-          `implementation invalid ${isPatchShape ? "patch" : "schema"}: ${reason} (chars=${text.length})`,
-          { retryable: true, excerpt: true },
-        );
+      if (parsed.category !== "VALID") {
+        const category = parsed.category === "MALFORMED_DIFF" || parsed.category === "OUT_OF_SCOPE" ? "invalid_patch" : "invalid_schema";
+        return failWith(category,
+          "implementation " + parsed.category + ": " + parsed.diagnostics.join("; "),
+          { retryable: true, excerpt: true });
       }
+      await options.onImplementCall?.({
+        ...diagBase, category: "success", outcome: "success", patchChars: parsed.patch.length,
+      });
+      return { patch: parsed.patch, summary: parsed.summary };
     },
   };
 }

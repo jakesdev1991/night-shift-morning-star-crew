@@ -47,7 +47,7 @@ const badAnchorPatch = (): string =>
     "",
   ].join("\n");
 
-const refusal = JSON.stringify({ patch: "", summary: "sources out of scope" });
+const refusal = "DECLINE: sources out of scope";
 
 const echoRoutes = parseRoutes(JSON.stringify({
   proposal: { backend: "litellm", model: "echo", account: "default", maxOutputTokens: 1500, reason: "test double", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
@@ -180,7 +180,7 @@ test("A: no JSON then valid diff receives original task + exact failure and yiel
       if (kind !== "standalone") return { content: refusal };
       if (call === 1) return { content: "not a JSON object at all", raw: { choices: [{ finish_reason: "stop" }] } };
       return {
-        content: JSON.stringify({ patch: patchB(2), summary: "bump to 2" }),
+        content: "SUMMARY: bump to 2\n" + (patchB(2)),
         raw: { choices: [{ finish_reason: "stop" }] },
         metadata: { servedModel: "echo-served" },
       };
@@ -192,7 +192,7 @@ test("A: no JSON then valid diff receives original task + exact failure and yiel
     assert.match(standalone[0].prompt, /IMPLEMENTATION TASK/);
     assert.match(standalone[1].prompt, /IMPLEMENTATION TASK/);
     assert.match(standalone[1].prompt, /Mission goal: improve b in src\/b\.ts/);
-    assert.match(standalone[1].prompt, /Your previous attempt failed or was invalid: implementation invalid JSON: no JSON object in model output/);
+    assert.match(standalone[1].prompt, /Your previous attempt failed or was invalid: implementation INVALID_FORMAT/);
     assert.match(standalone[1].prompt, /not a JSON object at all/);
     const candidate = run.candidates.find((entry) => entry.id === "candidate-standalone-1");
     assert.ok(candidate);
@@ -202,7 +202,7 @@ test("A: no JSON then valid diff receives original task + exact failure and yiel
     const standaloneDiagnostics = diagnostics.filter((entry) => entry.variantKind === "standalone");
     assert.equal(standaloneDiagnostics.length, 2);
     assert.equal(standaloneDiagnostics[0].outcome, "error");
-    assert.equal(standaloneDiagnostics[0].category, "invalid_json");
+    assert.equal(standaloneDiagnostics[0].category, "invalid_schema");
     assert.equal(standaloneDiagnostics[0].contentChars, "not a JSON object at all".length);
     assert.equal(standaloneDiagnostics[0].finishReason, "stop");
     assert.equal(standaloneDiagnostics[1].outcome, "success");
@@ -222,7 +222,7 @@ test("B: malformed JSON then malformed diff stops after two attempts with a clea
     const { evo, calls } = scriptedEvo((kind, call) => {
       if (kind !== "standalone") return { content: refusal };
       if (call === 1) return { content: "{broken json", raw: { choices: [{ finish_reason: "stop" }] } };
-      return { content: JSON.stringify({ patch: "not a diff", summary: "bad" }), raw: { choices: [{ finish_reason: "stop" }] } };
+      return { content: "SUMMARY: bad\n" + ("not a diff"), raw: { choices: [{ finish_reason: "stop" }] } };
     });
     const run = roundsDeps(repo.dir, repo.base, evo.implement);
     const result = await runOmegaEvolution(run.deps);
@@ -230,10 +230,10 @@ test("B: malformed JSON then malformed diff stops after two attempts with a clea
     const candidate = run.candidates.find((entry) => entry.id === "candidate-standalone-1");
     assert.ok(candidate);
     assert.equal(candidate.patch, undefined);
-    assert.match(candidate.implementationError ?? "", /implementation invalid patch: .*not a unified diff/);
+    assert.match(candidate.implementationError ?? "", /implementation MALFORMED_DIFF/);
     const attempts = run.events.filter((event) => event.type === "evolution.implement_attempt" && event.data.id === "candidate-standalone-1");
     assert.equal(attempts.length, 2);
-    assert.equal(attempts[0].data.errorCategory, "invalid_json");
+    assert.equal(attempts[0].data.errorCategory, "invalid_schema");
     assert.equal(attempts[1].data.errorCategory, "invalid_patch");
     assert.equal(result.tournament.status, "blocked");
   } finally {
@@ -246,8 +246,8 @@ test("C: unapplicable diff feeds the actual git apply failure into the second pr
   try {
     const { evo, calls } = scriptedEvo((kind, call) => {
       if (kind !== "standalone") return { content: refusal };
-      if (call === 1) return { content: JSON.stringify({ patch: badAnchorPatch(), summary: "bad anchor" }) };
-      return { content: JSON.stringify({ patch: patchB(4), summary: "bump to 4" }) };
+      if (call === 1) return { content: "SUMMARY: bad anchor\n" + (badAnchorPatch()) };
+      return { content: "SUMMARY: bump to 4\n" + (patchB(4)) };
     });
     const run = roundsDeps(repo.dir, repo.base, evo.implement);
     const result = await runOmegaEvolution(run.deps);
@@ -417,10 +417,10 @@ test("implementation output failures are classified distinctly (empty/refusal/tr
     refusal?: string;
   }> = [
     {
-      name: "empty",
+      name: "EMPTY_IMPLEMENTATION",
       reply: { content: "", raw: { choices: [{ finish_reason: "stop" }] } },
-      category: "empty",
-      match: /implementation empty response: model returned no content/,
+      category: "EMPTY_IMPLEMENTATION",
+      match: /EMPTY_IMPLEMENTATION/,
       retryable: true,
       chars: 0,
       finishReason: "stop",
@@ -444,30 +444,30 @@ test("implementation output failures are classified distinctly (empty/refusal/tr
       finishReason: "length",
     },
     {
-      name: "invalid_json",
+      name: "invalid_format",
       reply: { content: "prose without json", raw: { choices: [{ finish_reason: "stop" }] } },
-      category: "invalid_json",
-      match: /implementation invalid JSON: no JSON object in model output/,
+      category: "invalid_schema",
+      match: /implementation INVALID_FORMAT/,
       retryable: true,
       chars: "prose without json".length,
       finishReason: "stop",
     },
     {
-      name: "invalid_schema",
+      name: "invalid_format",
       reply: { content: JSON.stringify({ summary: "missing patch" }), raw: { choices: [{ finish_reason: "stop" }] } },
       category: "invalid_schema",
-      match: /implementation invalid schema: implementation\.patch must be a string/,
+      match: /implementation INVALID_FORMAT/,
       retryable: true,
       chars: JSON.stringify({ summary: "missing patch" }).length,
       finishReason: "stop",
     },
     {
       name: "invalid_patch",
-      reply: { content: JSON.stringify({ patch: "not a diff", summary: "x" }), raw: { choices: [{ finish_reason: "stop" }] } },
+      reply: { content: "SUMMARY: x\n" + ("not a diff"), raw: { choices: [{ finish_reason: "stop" }] } },
       category: "invalid_patch",
-      match: /implementation invalid patch: .*not a unified diff/,
+      match: /implementation MALFORMED_DIFF/,
       retryable: true,
-      chars: JSON.stringify({ patch: "not a diff", summary: "x" }).length,
+      chars: ("SUMMARY: x\n" + "not a diff").length,
       finishReason: "stop",
     },
   ];

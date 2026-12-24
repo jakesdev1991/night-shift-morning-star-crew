@@ -12,6 +12,7 @@ import {
   buildImplementPrompt, declaredImplementPaths, ImplementScopeError, type ImplementationDraft,
 } from "./candidate-implementer.ts";
 import { previewPatch } from "./worktree.ts";
+import { parseUnifiedDiff, implementEvidence, parseImplementOutput } from "./implement-output.ts";
 import { sha256 } from "./candidate-attestation.ts";
 import { isStreamingFallbackEligible, type StreamingOutcomeCategory } from "../routing/streaming-implement.ts";
 import { TransactionalCheckpointStore } from "../persistence/transactional.ts";
@@ -797,7 +798,13 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
             failure = `model declined to implement: ${draft.summary.trim() || "no reason given"}`;
             failureCategory = "refusal";
           } else {
-            const preview = await previewPatch({ repo: repoRoot, baseCommit: mission.baseCommit, patch: draft.patch });
+            const diffCheck = parseUnifiedDiff(draft.patch);
+            const scopeCheck = parseImplementOutput("SUMMARY: " + (draft.summary || "candidate") + "\n" + draft.patch, { declaredPaths: variantDeclaredPaths });
+            await emit("evolution.implement_evidence", { id, kind: variant.kind, attempt,
+              ...implementEvidence({ original: draft.patch, parsed: scopeCheck, repairAttempted: attempt > 1 }) });
+            const preview = diffCheck.diagnostics.length || scopeCheck.category === "OUT_OF_SCOPE"
+              ? { ok: false as const, reason: (diffCheck.diagnostics.concat(scopeCheck.diagnostics).join("; ") || "malformed diff"), changedPaths: [] as string[] }
+              : await previewPatch({ repo: repoRoot, baseCommit: mission.baseCommit, patch: draft.patch });
             if (preview.ok) {
               const undeclaredPaths = preview.changedPaths.filter((path) => !variantDeclaredPaths.includes(path));
               if (undeclaredPaths.length > 0) {
@@ -815,6 +822,11 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
                 summary = draft.summary;
                 failureCategory = undefined;
               }
+            } else if (scopeCheck.category === "OUT_OF_SCOPE") {
+              failure = "rejected out-of-scope edit: " + scopeCheck.diagnostics.join("; ");
+              failureCategory = "out_of_scope";
+              failureExcerpt = draft.patch;
+              noRetry = true;
             } else {
               failure = `patch does not apply: ${preview.reason}`;
               failureCategory = "invalid_patch";

@@ -105,7 +105,7 @@ export type { MergeDecision } from "./verification/winner-merge.ts";
 export { reviewDiff, boundedScopePaths, scanDiffForSecrets } from "./verification/diff-review.ts";
 export type { DiffReviewResult, SecretFinding } from "./verification/diff-review.ts";
 export {
-  parseImplementation, buildImplementPrompt, buildImplementContext, IMPLEMENT_JSON_CONTRACT,
+  parseImplementation, buildImplementPrompt, buildImplementContext, IMPLEMENT_PLAIN_CONTRACT,
   declaredImplementPaths, ImplementScopeError, IMPLEMENT_CONTEXT_MAX_FILES, IMPLEMENT_CONTEXT_MAX_TOTAL_CHARS,
 } from "./lab/candidate-implementer.ts";
 export type { ImplementationDraft } from "./lab/candidate-implementer.ts";
