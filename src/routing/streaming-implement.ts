@@ -448,7 +448,6 @@ export function createStreamingImplementProvider(options: StreamingImplementOpti
       };
       const armIdle = (): void => {
         if (idleTimer !== undefined) timers.clearTimeout(idleTimer);
-        if (totalTimer !== undefined) timers.clearTimeout(totalTimer);
         idleTimer = timers.setTimeout(() => {
           pendingCategory = "idle_timeout";
           controller.abort();
