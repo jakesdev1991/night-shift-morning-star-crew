@@ -4,12 +4,18 @@ A separate fast model for adversarial peer critique. Proposal generation and
 synthesis stay on the primary reasoning model; the small model is a
 subordinate reviewer, never an architect, implementer or decision authority.
 
-Status: routing + local provider (PR2), runtime checks (PR3), llama.cpp
-build, model download and a verified loopback llama-server (recorded below)
-exist. **No live critique mission and no concurrency benchmark have been
-run yet**; default critique route remains the primary direct model until the
-benchmark (PR6) shows the local reviewer has useful coverage and an
-acceptable false-positive rate.
+Status: runtime checks (PR3), llama.cpp build, model download and a verified
+loopback llama-server (recorded below) exist. **No live critique mission and
+no concurrency benchmark have been run yet**; the default critique route
+remains the primary reasoning alias until the benchmark (PR6) shows the local
+reviewer has useful coverage and an acceptable false-positive rate.
+
+**Routing update (2026-12-24):** the direct local backend and
+`src/routing/local-openai.ts` were removed. The local model is reachable only
+as the `ns-local-critique` LiteLLM proxy alias (commented out in
+`deploy/litellm-config.yaml`, default off), broker-metered at explicit zero
+USD like every other lane. Sections below describing the old `backend:
+"local"` route are historical record, superseded by "Route configuration".
 
 ## Verified runtime record (2026-12-22)
 
@@ -64,39 +70,44 @@ OpenAI-compatible server on loopback:
 
 ## Route configuration
 
-Opt-in via `NIGHT_SHIFT_ROUTES`; only the critique stage changes:
+Opt-in via `NIGHT_SHIFT_ROUTES`; only the critique stage changes. First
+enable the alias in the proxy: run llama-server on loopback, set
+`NS_LOCAL_CRITIQUE_API_KEY` in the proxy environment, and uncomment the
+`ns-local-critique` entry in `deploy/litellm-config.yaml` (adjust `api_base`
+to the llama-server port, 8181 on this machine).
 
     {
-      "proposal":  { "backend": "direct", "model": "nvidia/nemotron-3.5-super-vl-120b-a12b", "account": "default", "maxOutputTokens": 8192, "reason": "primary reasoning model" },
-      "synthesis": { "backend": "direct", "model": "nvidia/nemotron-3.5-super-vl-120b-a12b", "account": "default", "maxOutputTokens": 8192, "reason": "primary reasoning model" },
+      "proposal":  { "backend": "litellm", "model": "ns-reason-a", "account": "A", "maxOutputTokens": 8192, "reason": "primary reasoning model", "pricing": { "inputUsdPerToken": 1e-7, "outputUsdPerToken": 4e-7 } },
+      "synthesis": { "backend": "litellm", "model": "ns-reason-a", "account": "A", "maxOutputTokens": 16384, "reason": "primary reasoning model", "pricing": { "inputUsdPerToken": 1e-7, "outputUsdPerToken": 4e-7 } },
       "critique": {
-        "backend": "local",
-        "model": "qwen3.5-0.8b-unloop-heretic-q5_k_m",
+        "backend": "litellm",
+        "model": "ns-local-critique",
         "account": "default",
         "maxOutputTokens": 1024,
-        "reason": "fast local adversarial critique lane",
-        "local": { "baseUrl": "http://127.0.0.1:8080/v1", "timeoutMs": 60000, "jsonMode": true },
+        "reason": "fast local adversarial critique lane via proxy alias",
         "pricing": { "inputUsdPerToken": 0, "outputUsdPerToken": 0 }
       }
     }
 
-Enforced by `parseRoutes` / `assertLocalRoute` (fails closed):
+Enforced by `parseRoutes` (fails closed):
 
-- `local.baseUrl` must be loopback (`127.0.0.1`, `localhost`, `[::1]`), path
-  empty or `/v1`, no credentials/query/fragment.
-- `account` must be `"default"`; model must not be `nvidia/*`; no alias may
-  claim an account pool.
-- `pricing` is required and must be exactly zero on every rate
+- `backend` must be `"litellm"` for every stage; `"direct"` and `"local"`
+  backends and smuggled `local` blocks are rejected.
+- `ns-local-critique` requires explicit zero pricing on every rate
   (input/output/reasoning). Local inference has no API invoice; pretending it
-  costs USD would falsify the budget ledger.
+  costs USD would falsify the budget ledger, and an unpriced lane would be
+  unmetered.
 - Fallback/retry keys remain forbidden; no automatic provider or model
-  fallback exists.
+  fallback exists. A dead local upstream fails the critique dispatch (and
+  opens that lane's circuit breaker after repeated failures); it never
+  reroutes to a paid model.
 
 ## Compute accounting
 
-Zero USD does not mean zero cost. Every local call goes through
+Zero USD does not mean zero cost. Every local-alias call goes through
 SafetyBroker (reservation before dispatch; tokens committed, USD 0) and is
-recorded via `onLocalCall` metric (also awaited as evidence):
+recorded as a route dispatch event like every other lane. (The pre-2026-12-24
+direct local provider additionally emitted an `onLocalCall` metric:)
 
 - agentId (role), model pin, loopback baseUrl, timestamp
 - durationMs (wall clock per call)

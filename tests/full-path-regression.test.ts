@@ -19,7 +19,7 @@ import { fourVariants } from "./fixtures.ts";
  * DETERMINISTIC SCRIPTED REGRESSION — NOT LIVE MODEL EVIDENCE.
  *
  * This test exercises the complete production code path with a scripted
- * provider: implement attempt 1 fails on a real git apply check, attempt 2
+ * litellmTransport: implement attempt 1 fails on a real git apply check, attempt 2
  * receives the real failure, parses a unified diff, applies it in an isolated
  * worktree, runs real typecheck + tests, binds a candidate-specific Sonar
  * verdict to the exact commit and diff hash, selects the eligible winner, and
@@ -117,15 +117,15 @@ test("DETERMINISTIC SCRIPTED REGRESSION (NOT LIVE EVIDENCE): repair -> worktree 
       },
     });
     const routes = parseRoutes(JSON.stringify({
-      proposal: { backend: "direct", model: "echo", account: "default", maxOutputTokens: 1500, reason: "scripted regression double", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
-      critique: { backend: "direct", model: "echo", account: "default", maxOutputTokens: 700, reason: "scripted regression double", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
-      synthesis: { backend: "direct", model: "echo", account: "default", maxOutputTokens: 2048, reason: "scripted regression double", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
+      proposal: { backend: "litellm", model: "echo", account: "default", maxOutputTokens: 1500, reason: "scripted regression double", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
+      critique: { backend: "litellm", model: "echo", account: "default", maxOutputTokens: 700, reason: "scripted regression double", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
+      synthesis: { backend: "litellm", model: "echo", account: "default", maxOutputTokens: 2048, reason: "scripted regression double", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
     }));
 
     const seenImplementPrompts: Array<{ kind: string; prompt: string }> = [];
     const evolution = createBrokeredEvolution({
       broker,
-      provider: {
+      litellmTransport: {
         id: "echo",
         supports: ["text"],
         honorsMaxOutputTokens: true,
@@ -145,7 +145,6 @@ test("DETERMINISTIC SCRIPTED REGRESSION (NOT LIVE EVIDENCE): repair -> worktree 
         },
       } as never,
       cwd: repo.dir,
-      directModel: "echo",
       routes,
       onDispatch: async (dispatch) => {
         await runLog.append(dispatch.outcome === "attempt" ? "route.dispatch" : `route.dispatch_${dispatch.outcome}`, dispatch as unknown as Record<string, unknown>);

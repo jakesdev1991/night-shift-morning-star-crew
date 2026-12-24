@@ -9,22 +9,22 @@ export {
   disengageKillSwitch,
   killSwitchPath,
 } from "./safety/kill-switch.ts";
-export { runTirion, runMeteredTirion, scrubEnv, PROVIDER_ENV_KEYS } from "./execution/tirion.ts";
-export type { TirionResult, MeteredTirionLaunch } from "./execution/tirion.ts";
+export { runTirion, runMeteredTirion, scrubEnv, PROVIDER_ENV_KEYS, assertTirionStage, resolveTirionUpstream, TIRION_DEFAULT_MODEL } from "./execution/tirion.ts";
+export type { TirionResult, MeteredTirionLaunch, TirionStage } from "./execution/tirion.ts";
 export { startBrokeredProxy } from "./execution/brokered-proxy.ts";
 export type { BrokeredProxy, BrokeredProxyOptions, ProxyRequestRecord } from "./execution/brokered-proxy.ts";
 export { CREW_ROLES } from "./crew/roles.ts";
 export {
   crewDefinition,
   createEchoProvider,
-  createGatewayProvider,
+  createLiteLLMCrewProvider,
   createCrewApp,
   runCrewRole,
   runCrewWorkflow,
 } from "./crew/omega.ts";
 export type { CrewRunResult, WorkflowResult, WorkflowStepResult } from "./crew/omega.ts";
 export { createCrewAgents, createCrewTools, crewAgentIds } from "./crew/agents.ts";
-export { CONTEST_APPROVED_NIM_MODELS, CONTEST_PROVIDER_PROFILES, isContestApprovedNimModel } from "./crew/provider-policy.ts";
+export { APPROVED_LITELLM_ALIASES, PROVIDER_PROFILES, isApprovedLiteLLMAlias } from "./crew/provider-policy.ts";
 export { brokeredProvider, estimateRequestTokens, estimateInputTokens, accountUsage, NIM_MODEL_PRICING, pricingForModel } from "./crew/brokered-provider.ts";
 export { renderLeanTrace, verifyTraceChain, usdToMicros } from "./safety/ledger-trace.ts";
 export type { BudgetTraceEvent, LedgerTraceSnapshot, LedgerAction } from "./safety/ledger-trace.ts";
@@ -111,11 +111,12 @@ export {
 export type { ImplementationDraft } from "./lab/candidate-implementer.ts";
 export { bwrapAvailable, resolveSandbox, sandboxCommand } from "./execution/sandbox.ts";
 export { createSandboxedTirionExecutor, buildTirionSandboxArgs, buildTirionSandboxPrefix } from "./execution/tirion-sandbox.ts";
-export { loadRoutes, parseRoutes, DEFAULT_ROUTES } from "./routing/model-routing.ts";
+export { loadRoutes, parseRoutes, DEFAULT_ROUTES, assertAllRoutesLiteLLM, ALIAS_ACCOUNTS } from "./routing/model-routing.ts";
 export type { RouteSet, RoutePolicy, RouteStage, RouteBackend, AccountPool } from "./routing/model-routing.ts";
-export { createLiteLLMProvider, lintLitellmProxyConfig, assertLiteLLMBaseUrl } from "./routing/litellm.ts";
-export { createLocalOpenAIProvider, assertLocalRoute } from "./routing/local-openai.ts";
-export type { LocalCallMetric, LocalCallOutcome, LocalProviderOptions } from "./routing/local-openai.ts";
+export { createLiteLLMProvider, lintLitellmProxyConfig, assertLiteLLMBaseUrl, litellmEnvIssues, requireLiteLLMEnv, DEFAULT_LITELLM_CONFIG_PATH } from "./routing/litellm.ts";
+export type { LiteLLMEnv, LiteLLMOptions } from "./routing/litellm.ts";
+export { LaneCircuitBreaker, CircuitOpenError } from "./routing/circuit-breaker.ts";
+export type { CircuitBreakerOptions, CircuitBreakerState } from "./routing/circuit-breaker.ts";
 export { assertLoopbackBaseUrl } from "./routing/model-routing.ts";
 export { runCritiqueRuntimeCheck, checkLocalEndpoint, checkListening, checkModelFile, formatCritiqueRuntimeReport, HERETIC_MODEL_ALIAS, HERETIC_MODEL_FILE, HERETIC_MODEL_REPO } from "./routing/critique-runtime.ts";
 export type { CritiqueRuntimeReport, EndpointCheck, ListeningCheck, ModelFileCheck } from "./routing/critique-runtime.ts";

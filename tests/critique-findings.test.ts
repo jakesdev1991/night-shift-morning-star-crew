@@ -38,8 +38,7 @@ const stubProvider = { id: "stub", supports: ["text"], honorsMaxOutputTokens: tr
 function makeBrokered(runAgent: (role: string, input: string) => Promise<string>) {
   const broker = new SafetyBroker({ maxTokens: 1_000_000, maxUsd: 50, maxRpm: 600 });
   return createBrokeredEvolution({
-    broker, provider: stubProvider, cwd: process.cwd(), routes: DEFAULT_ROUTES,
-    directModel: DEFAULT_ROUTES.proposal.model, runAgent,
+    broker, litellmTransport: stubProvider, cwd: process.cwd(), routes: DEFAULT_ROUTES, runAgent,
   });
 }
 

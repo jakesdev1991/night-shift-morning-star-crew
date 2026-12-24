@@ -15,8 +15,23 @@ import { createEvidenceCapsule, verifyEvidenceCapsule } from "./evidence/capsule
 const command = process.argv[2] ?? "status";
 if (command === "doctor") {
   const { bwrapAvailable } = await import("./execution/sandbox.ts");
-  console.log(JSON.stringify({ node: process.version, bwrap: bwrapAvailable(), sandboxRequired: true, unsandboxedOptOut: process.env.NIGHT_SHIFT_ALLOW_UNSANDBOXED === "1" }, null, 2));
-  process.exit(bwrapAvailable() ? 0 : 1);
+  const { loadRunEnvFile } = await import("./lab/run-env.ts");
+  const { litellmEnvIssues } = await import("./routing/litellm.ts");
+  loadRunEnvFile();
+  // The LiteLLM proxy is the only dispatch path: doctor fails closed when
+  // its base URL, key, or lint-clean config is missing. Issue strings name
+  // variables and paths only, never values.
+  const litellmIssues = litellmEnvIssues();
+  const ok = bwrapAvailable() && litellmIssues.length === 0;
+  console.log(JSON.stringify({
+    node: process.version,
+    bwrap: bwrapAvailable(),
+    sandboxRequired: true,
+    unsandboxedOptOut: process.env.NIGHT_SHIFT_ALLOW_UNSANDBOXED === "1",
+    router: "litellm-only",
+    litellm: { ok: litellmIssues.length === 0, issues: litellmIssues },
+  }, null, 2));
+  process.exit(ok ? 0 : 1);
 }
 
 function broker(): SafetyBroker {
@@ -101,12 +116,12 @@ async function runCrew(): Promise<void> {
   const role = process.argv[3];
   const job = process.argv.slice(4).join(" ");
   if (!role || !job) throw new Error("usage: npm run crew:run -- <role> <job>");
-  if (!process.env.NVIDIA_NIM_API_KEY || !process.env.OMEGA_MODEL_BASE_URL || !process.env.OMEGA_MODEL || !process.env.NIGHT_SHIFT_ALLOWED_MODELS) {
-    throw new Error("live Omega needs NVIDIA_NIM_API_KEY, OMEGA_MODEL_BASE_URL, OMEGA_MODEL, and NIGHT_SHIFT_ALLOWED_MODELS (values are never printed)");
-  }
-  const { createGatewayProvider, runCrewRole } = await import("./crew/omega.ts");
+  const { loadRunEnvFile, requireRunEnv } = await import("./lab/run-env.ts");
+  loadRunEnvFile();
+  requireRunEnv();
+  const { createLiteLLMCrewProvider, runCrewRole } = await import("./crew/omega.ts");
   const b = broker();
-  const result = await runCrewRole(b, createGatewayProvider(), role, job, process.cwd());
+  const result = await runCrewRole(b, createLiteLLMCrewProvider(), role, job, process.cwd());
   console.log(JSON.stringify({ ...result, broker: b.status() }, null, 2));
 }
 

@@ -1,9 +1,9 @@
 import { agent, createOmega, type ModelProvider, type ModelRequest } from "@future-agi/omega-core";
 import type { SafetyBroker } from "../safety/broker.ts";
 import { brokeredProvider, NIM_MODEL_PRICING, type ModelPricing } from "../crew/brokered-provider.ts";
-import { DEFAULT_ROUTES, assertDirectRoutesMatch, type RouteBackend, type RoutePolicy, type RouteSet, type RouteStage } from "../routing/model-routing.ts";
-import { createLiteLLMProvider } from "../routing/litellm.ts";
-import { createLocalOpenAIProvider, type LocalCallMetric } from "../routing/local-openai.ts";
+import { DEFAULT_ROUTES, assertAllRoutesLiteLLM, type RouteBackend, type RoutePolicy, type RouteSet, type RouteStage } from "../routing/model-routing.ts";
+import { createLiteLLMProvider, requireLiteLLMEnv } from "../routing/litellm.ts";
+import { LaneCircuitBreaker, type CircuitBreakerOptions } from "../routing/circuit-breaker.ts";
 import { OMEGA_ROLE_BRIEFS, PEER_REVIEW_BRIEF, SYNTHESIS_BRIEF, CRITIC_RUBRICS, CRITIQUE_JSON_CONTRACT } from "./evolution-roles.ts";
 import type { CritiqueFinding, FindingType } from "./critique-evidence.ts";
 import { formatSynthesisEvidence, type SynthesisEvidenceSummary } from "./findings.ts";
@@ -393,21 +393,27 @@ export function compactCritiquesForSynthesis(critiques: PeerCritique[]): Array<R
 
 export function createBrokeredEvolution(options: {
   broker: SafetyBroker;
-  provider: ModelProvider;
   cwd: string;
+  /**
+   * Test/bootstrap seam standing in for the LiteLLM proxy transport: either
+   * one provider used for every lane, or a factory called per route. Routes
+   * still must be litellm routes and every dispatch is still broker-wrapped,
+   * capped, and circuit-broken. Production leaves this unset, in which case
+   * construction runs the fail-closed LiteLLM env preflight
+   * (LITELLM_BASE_URL + LITELLM_API_KEY + lint-clean proxy config) and builds
+   * a real proxy provider per route. There is no direct-provider option.
+   */
+  litellmTransport?: ModelProvider | ((route: RoutePolicy, stage: DispatchStage) => ModelProvider);
+  /** Environment for the LiteLLM preflight and proxy key. Defaults to process.env. */
+  env?: NodeJS.ProcessEnv;
   /** Test seam: replaces the Omega round-trip. Production leaves this unset. */
   runAgent?: (role: string, input: string, signal?: AbortSignal) => Promise<string>;
-  /** Stage routing table. Defaults to DEFAULT_ROUTES (direct NIM for all stages). */
+  /** Stage routing table. Defaults to DEFAULT_ROUTES (LiteLLM aliases for all stages). */
   routes?: RouteSet;
-  /** Required when any route uses the litellm backend. */
+  /** Overrides LITELLM_BASE_URL from the environment (still requires the proxy key). */
   litellmBaseUrl?: string;
-  /**
-   * The model the direct provider is actually configured with. Required
-   * whenever any route uses the direct backend; verified against the route
-   * table at construction so route decisions always name the real model.
-   * Defaults to OMEGA_MODEL from the environment.
-   */
-  directModel?: string;
+  /** Per-lane circuit breaker tuning. Defaults: 3 consecutive failures, 60s cooldown. */
+  circuitBreaker?: CircuitBreakerOptions;
   /** Called once per stage at construction with the resolved routing decision. */
   onRouteDecision?: (decision: RouteDecision) => void;
   /**
@@ -416,16 +422,6 @@ export function createBrokeredEvolution(options: {
    * an unrecorded call must never reach a provider.
    */
   onDispatch?: (dispatch: RouteDispatch) => void | Promise<void>;
-  /** Called and awaited after every local-backend call with compute metrics (latency, tokens, outcome). */
-  onLocalCall?: (metric: LocalCallMetric & { stage: RouteStage }) => void | Promise<void>;
-  /** Test seam for the local endpoint; production uses global fetch. */
-  localFetch?: typeof fetch;
-  /**
-   * Optional strict structured-output payload sent as response_format on the
-   * local critique backend (e.g. buildCritiqueResponseFormat({ allowedCitations })).
-   * Defaults to { type: "json_object" } when route.local.jsonMode is enabled.
-   */
-  localResponseFormat?: Record<string, unknown>;
   /** Hard per-role / per-stage dispatch caps. Defaults to DEFAULT_DISPATCH_CAPS. */
   dispatchCaps?: DispatchCaps;
   /**
@@ -440,18 +436,21 @@ export function createBrokeredEvolution(options: {
    * is not retried; the 300000 ms transport default is never waited out twice.
    */
   implementTimeoutMs?: number;
-  /** Provider for the explicit implementFallback route (same account pool). */
-  implementFallbackProvider?: ModelProvider;
 }): BrokeredEvolution {
-  const { broker, provider, cwd } = options;
+  const { broker, cwd } = options;
   const routes = options.routes ?? DEFAULT_ROUTES;
-  const directModel = options.directModel ?? process.env.OMEGA_MODEL;
-  if (Object.values(routes).some((r) => r.backend === "direct")) {
-    if (!directModel) {
-      throw new Error("direct route(s) configured but no direct model is known: pass directModel or set OMEGA_MODEL");
-    }
-    assertDirectRoutesMatch(routes, directModel);
-  }
+  // Definitive router: no lane may skip the proxy, including route sets
+  // built programmatically instead of through parseRoutes.
+  assertAllRoutesLiteLLM(routes);
+  const env = options.env ?? process.env;
+  const breaker = new LaneCircuitBreaker(options.circuitBreaker);
+  // Set by the startup preflight below, after pricing validation.
+  let litellmBaseUrl = options.litellmBaseUrl ?? env.LITELLM_BASE_URL ?? "http://127.0.0.1:4000";
+  const transportFor = (route: RoutePolicy, stage: DispatchStage): ModelProvider => {
+    const injected = options.litellmTransport;
+    if (injected) return typeof injected === "function" ? injected(route, stage) : injected;
+    return createLiteLLMProvider({ baseUrl: litellmBaseUrl, route, env });
+  };
   const ids = Object.fromEntries(OMEGA_ROLES.map((r) => [r, `omega-${r}`])) as Record<OmegaRole, string>;
   // Per-stage providers from the routing table; every route still goes
   // through the broker. LiteLLM is a routing/adapter layer, never a spend
@@ -469,6 +468,18 @@ export function createBrokeredEvolution(options: {
     if (known) return known;
     throw new Error(`no pricing for routed model ${route.model} (${stage}); add pricing to the route table — the broker will not guess`);
   };
+  // Every lane must be priced before anything is constructed: an unpriced
+  // lane is an unmetered lane, and the broker will not guess a rate.
+  pricingFor("proposal"); pricingFor("critique"); pricingFor("synthesis");
+  if (routes.implementFallback) pricingFor("synthesis", routes.implementFallback);
+  // Fail closed at startup when the proxy is not configured (base URL, key,
+  // lint-clean config). An injected transport is the documented
+  // test/bootstrap seam and skips preflight; production never does.
+  if (!options.litellmTransport) {
+    litellmBaseUrl = requireLiteLLMEnv(
+      options.litellmBaseUrl ? { ...env, LITELLM_BASE_URL: options.litellmBaseUrl } : env,
+    ).baseUrl;
+  }
   const caps = {
     perRole: { ...DEFAULT_DISPATCH_CAPS.perRole, ...options.dispatchCaps?.perRole },
     perStage: { ...DEFAULT_DISPATCH_CAPS.perStage, ...options.dispatchCaps?.perStage },
@@ -506,6 +517,14 @@ export function createBrokeredEvolution(options: {
             : stageCount >= caps.perStage[stage]
               ? `dispatch cap exceeded: stage ${stage} already used ${stageCount}/${caps.perStage[stage]} dispatches; refusing further provider calls for this stage`
               : null;
+        const lane = `${route.account}:${route.model}`;
+        try {
+          breaker.assertClosed(lane);
+        } catch (error) {
+          // Open lane: refuse before caps, broker reservation, or proxy call.
+          await options.onDispatch?.({ ...base, outcome: "error", error: error instanceof Error ? error.message : String(error) });
+          throw error;
+        }
         if (capError) {
           // Fail closed before dispatch: no broker reservation, no provider
           // call. The refusal itself is evidence and is recorded first.
@@ -517,9 +536,11 @@ export function createBrokeredEvolution(options: {
         await options.onDispatch?.({ ...base, outcome: "attempt" });
         try {
           const response = await raw.generate(request);
+          breaker.recordSuccess(lane);
           await options.onDispatch?.({ ...base, outcome: "success" });
           return response;
         } catch (error) {
+          breaker.recordFailure(lane);
           await options.onDispatch?.({ ...base, outcome: "error", error: error instanceof Error ? error.message : String(error) });
           throw error;
         }
@@ -530,22 +551,9 @@ export function createBrokeredEvolution(options: {
     const route = routes[stage];
     // Fail before constructing anything if we cannot price this route.
     const pricing = pricingFor(stage);
-    let raw: ModelProvider;
-    if (route.backend === "litellm") {
-      raw = createLiteLLMProvider({ baseUrl: options.litellmBaseUrl ?? process.env.LITELLM_BASE_URL ?? "http://127.0.0.1:4000", route });
-    } else if (route.backend === "local") {
-      // Local critique route: loopback-only, model-pinned, zero monetary
-      // pricing (enforced by routing + assertLocalRoute). Compute metrics are
-      // recorded via onLocalCall; no fallback to any other model exists.
-      raw = createLocalOpenAIProvider({
-        route,
-        fetch: options.localFetch,
-        onCall: async (metric) => { await options.onLocalCall?.({ ...metric, stage }); },
-        ...(options.localResponseFormat ? { responseFormat: options.localResponseFormat } : {}),
-      });
-    } else {
-      raw = provider;
-    }
+    // The proxy is the only transport. A local model arrives here as the
+    // ns-local-critique alias, broker-metered at explicit zero USD.
+    const raw = transportFor(route, stage);
     options.onRouteDecision?.({ stage, backend: route.backend, model: route.model, account: route.account, maxOutputTokens: route.maxOutputTokens });
     // Instrument (dispatch caps + evidence) wraps the brokered provider,
     // so a cap refusal fails closed before any broker reservation exists.
@@ -559,27 +567,18 @@ export function createBrokeredEvolution(options: {
   const synthProvider = stageProvider("synthesis");
   // The implementation stage reuses the synthesis route's backend/model (no
   // separate route entry yet) with its own dispatch bookkeeping and cap.
-  const makeImplementProvider = (route: RoutePolicy, directRaw: ModelProvider): ModelProvider => {
+  const makeImplementProvider = (route: RoutePolicy): ModelProvider => {
     const pricing = pricingFor("synthesis", route);
-    let raw: ModelProvider;
-    if (route.backend === "litellm") {
-      raw = createLiteLLMProvider({ baseUrl: options.litellmBaseUrl ?? process.env.LITELLM_BASE_URL ?? "http://127.0.0.1:4000", route });
-    } else if (route.backend === "local") {
-      raw = createLocalOpenAIProvider({
-        route,
-        fetch: options.localFetch,
-        onCall: async (metric) => { await options.onLocalCall?.({ ...metric, stage: "synthesis" }); },
-        ...(options.localResponseFormat ? { responseFormat: options.localResponseFormat } : {}),
-      });
-    } else {
-      raw = directRaw;
-    }
+    const raw = transportFor(route, "implement");
     options.onRouteDecision?.({ stage: "implement", backend: route.backend, model: route.model, account: route.account, maxOutputTokens: route.maxOutputTokens });
     return instrument("implement", "synthesis", brokeredProvider(raw, broker, "evolution-implement", { maxOutputTokens: route.maxOutputTokens, pricing }), route);
   };
-  const implementProvider = makeImplementProvider(routes.synthesis, provider);
-  const implementFallbackProvider = routes.implementFallback && options.implementFallbackProvider
-    ? makeImplementProvider(routes.implementFallback, options.implementFallbackProvider)
+  const implementProvider = makeImplementProvider(routes.synthesis);
+  // The explicit fallback lane is always constructed from its route (same
+  // pool, priced, broker-metered, own circuit-breaker lane) so a timeout
+  // fallback can never become an unmetered substitution.
+  const implementFallbackProvider = routes.implementFallback
+    ? makeImplementProvider(routes.implementFallback)
     : undefined;
 
   const implementSpec: ModelRequest["agent"] = {
@@ -725,7 +724,7 @@ export function createBrokeredEvolution(options: {
       const route = useFallback && routes.implementFallback ? routes.implementFallback : routes.synthesis;
       const activeProvider = useFallback ? implementFallbackProvider : implementProvider;
       if (!activeProvider) {
-        throw taggedError("provider_error", "implement fallback requested but no fallback provider is configured; refusing unmetered substitution", { retryable: false });
+        throw taggedError("provider_error", "implement fallback requested but no implementFallback route is configured; refusing unmetered substitution", { retryable: false });
       }
       const baseDiag = {
         stage: "implement" as const,

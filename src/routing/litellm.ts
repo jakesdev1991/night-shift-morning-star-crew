@@ -1,4 +1,5 @@
 import { ChatCompletionsCompatibleProvider } from "@future-agi/omega-core";
+import { existsSync, readFileSync } from "node:fs";
 import YAML from "yaml";
 import type { RoutePolicy } from "./model-routing.ts";
 
@@ -114,4 +115,56 @@ export function lintLitellmProxyConfig(yamlText: string): { ok: boolean; issues:
   };
   visit(doc, "");
   return { ok: issues.length === 0, issues };
+}
+
+/** Default proxy config shipped with the repo, relative to the repo root. */
+export const DEFAULT_LITELLM_CONFIG_PATH = "deploy/litellm-config.yaml";
+
+export interface LiteLLMEnv {
+  baseUrl: string;
+  configPath: string;
+}
+
+/**
+ * Startup preflight for the definitive router (2026-12-24). Every model
+ * dispatch goes through the LiteLLM proxy, so a runner that cannot name the
+ * proxy, present its key, and point at a lint-clean proxy config must refuse
+ * to start rather than fall back to a direct provider. Returns the list of
+ * problems (empty when healthy); values are never included in messages.
+ */
+export function litellmEnvIssues(env: NodeJS.ProcessEnv = process.env): string[] {
+  const issues: string[] = [];
+  const baseUrl = env.LITELLM_BASE_URL?.trim();
+  if (!baseUrl) {
+    issues.push("LITELLM_BASE_URL is not set (the LiteLLM proxy is the only dispatch path; there is no direct fallback)");
+  } else {
+    try {
+      assertLiteLLMBaseUrl(baseUrl);
+    } catch (error) {
+      issues.push(`LITELLM_BASE_URL is invalid: ${(error as Error).message}`);
+    }
+  }
+  if (!env.LITELLM_API_KEY?.trim()) {
+    issues.push("LITELLM_API_KEY is not set (proxy key must come from the environment; value is never printed)");
+  }
+  const configPath = env.LITELLM_CONFIG_PATH?.trim() || DEFAULT_LITELLM_CONFIG_PATH;
+  if (!existsSync(configPath)) {
+    issues.push(`LiteLLM proxy config not found at ${configPath} (set LITELLM_CONFIG_PATH or run from the repo root)`);
+  } else {
+    const lint = lintLitellmProxyConfig(readFileSync(configPath, "utf8"));
+    for (const issue of lint.issues) issues.push(`LiteLLM proxy config ${configPath}: ${issue}`);
+  }
+  return issues;
+}
+
+/** Fail-closed form of litellmEnvIssues for runner/doctor startup. */
+export function requireLiteLLMEnv(env: NodeJS.ProcessEnv = process.env): LiteLLMEnv {
+  const issues = litellmEnvIssues(env);
+  if (issues.length > 0) {
+    throw new Error(`LiteLLM router preflight failed, refusing to start: ${issues.join("; ")}`);
+  }
+  return {
+    baseUrl: assertLiteLLMBaseUrl(env.LITELLM_BASE_URL!.trim()),
+    configPath: env.LITELLM_CONFIG_PATH?.trim() || DEFAULT_LITELLM_CONFIG_PATH,
+  };
 }

@@ -13,9 +13,9 @@ import { fourVariants, repoFixture } from "./fixtures.ts";
 const fixtureRoot = await repoFixture();
 
 const echoRoutes = parseRoutes(JSON.stringify({
-  proposal: { backend: "direct", model: "echo", account: "default", maxOutputTokens: 1500, reason: "test double", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
-  critique: { backend: "direct", model: "echo", account: "default", maxOutputTokens: 700, reason: "test double", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
-  synthesis: { backend: "direct", model: "echo", account: "default", maxOutputTokens: 2048, reason: "test double", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
+  proposal: { backend: "litellm", model: "echo", account: "default", maxOutputTokens: 1500, reason: "test double", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
+  critique: { backend: "litellm", model: "echo", account: "default", maxOutputTokens: 700, reason: "test double", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
+  synthesis: { backend: "litellm", model: "echo", account: "default", maxOutputTokens: 2048, reason: "test double", pricing: { inputUsdPerToken: 1e-9, outputUsdPerToken: 1e-9 } },
 }));
 
 const proposalJson = JSON.stringify({
@@ -31,7 +31,7 @@ function fakeEvolution(dispatchCaps: Parameters<typeof createBrokeredEvolution>[
   const events: Array<Record<string, unknown>> = [];
   const evo = createBrokeredEvolution({
     broker: { run: async (_e: unknown, fn: () => Promise<{ result: unknown }>) => (await fn()).result } as never,
-    provider: {
+    litellmTransport: {
       id: "echo",
       supports: ["text"],
       honorsMaxOutputTokens: true,
@@ -42,7 +42,6 @@ function fakeEvolution(dispatchCaps: Parameters<typeof createBrokeredEvolution>[
       },
     } as never,
     cwd: ".",
-    directModel: "echo",
     routes: echoRoutes,
     dispatchCaps,
     onDispatch: (d) => { events.push(d as unknown as Record<string, unknown>); },
@@ -172,7 +171,7 @@ test("implementation stage makes one direct provider turn, honors the low reason
   let failure: Error | null = null;
   const evo = createBrokeredEvolution({
     broker: { run: async (_e: unknown, fn: () => Promise<{ result: unknown }>) => (await fn()).result } as never,
-    provider: {
+    litellmTransport: {
       id: "echo",
       supports: ["text"],
       honorsMaxOutputTokens: true,
@@ -183,7 +182,6 @@ test("implementation stage makes one direct provider turn, honors the low reason
       },
     } as never,
     cwd: ".",
-    directModel: "echo",
     routes: echoRoutes,
   });
   const variant = { kind: "standalone" as const, description: "d", parentProposalIds: ["p"], retained: [], discarded: [], combined: [], rationale: "r" };
@@ -231,9 +229,8 @@ test("hallucinated proposal paths are rejected and repaired", async () => {
   let calls = 0;
   const evo = createBrokeredEvolution({
     broker: null as never,
-    provider: { id: "fake" } as never,
+    litellmTransport: { id: "fake" } as never,
     cwd: ".",
-    directModel: "nvidia/nemotron-3.5-super-vl-120b-a12b",
     runAgent: async () => {
       calls += 1;
       const path = calls === 1 ? "src/gateway/invented.ts" : "src/b.ts";
@@ -250,14 +247,13 @@ test("cap refusal never reaches the broker: no reservation for a refused call", 
   let providerCalls = 0;
   const evo = createBrokeredEvolution({
     broker: { run: async (_e: unknown, fn: () => Promise<{ result: unknown }>) => { brokerRuns += 1; return (await fn()).result; } } as never,
-    provider: {
+    litellmTransport: {
       id: "echo",
       supports: ["text"],
       honorsMaxOutputTokens: true,
       generate: async () => { providerCalls += 1; return { content: proposalJson, usage: { totalTokens: 10 } }; },
     } as never,
     cwd: ".",
-    directModel: "echo",
     routes: echoRoutes,
     dispatchCaps: { perRole: { proposal: 1 } },
   });
@@ -271,9 +267,8 @@ test("synthesis prompt demands compact variants and preserves first-attempt erro
   const prompts: string[] = [];
   const evo = createBrokeredEvolution({
     broker: { run: async (_e: unknown, fn: () => Promise<{ result: unknown }>) => (await fn()).result } as never,
-    provider: { id: "echo", supports: ["text"], honorsMaxOutputTokens: true, generate: async () => ({ content: "{}", usage: { totalTokens: 1 } }) } as never,
+    litellmTransport: { id: "echo", supports: ["text"], honorsMaxOutputTokens: true, generate: async () => ({ content: "{}", usage: { totalTokens: 1 } }) } as never,
     cwd: ".",
-    directModel: "echo",
     routes: echoRoutes,
     runAgent: async (_role: string, input: string) => { prompts.push(input); return "not json at all"; },
   });

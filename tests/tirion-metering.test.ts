@@ -16,11 +16,11 @@ import {
   TIRION_DEFAULT_MODEL,
   TIRION_PER_CALL_METERING,
 } from "../src/execution/tirion.ts";
-import { NIM_MODEL_PRICING } from "../src/crew/brokered-provider.ts";
 import { engageKillSwitch, disengageKillSwitch } from "../src/safety/kill-switch.ts";
 
 const MODEL = TIRION_DEFAULT_MODEL;
-const PRICING = NIM_MODEL_PRICING[MODEL];
+// Alias accounting rate for ns-reason-a (Nemotron Super behind the proxy).
+const PRICING = { inputUsdPerToken: 0.10e-6, outputUsdPerToken: 0.40e-6, reasoningUsdPerToken: 0.40e-6 };
 const UPSTREAM_KEY = "stub-upstream-key-not-a-real-credential";
 const KEY_ENV = "STUB_UPSTREAM_KEY";
 
@@ -334,6 +334,7 @@ console.log(JSON.stringify({
   await chmod(stub, 0o755);
   try {
     const result = await runTirion("fix the thing", dir, {
+      stage: "implement",
       broker,
       agentId: "tirion-test",
       tirionBin: stub,
@@ -361,7 +362,7 @@ console.log(JSON.stringify({
 });
 
 test("runTirion without a broker stays refused unless supervised manual mode is set", async () => {
-  await assert.rejects(runTirion("fix", process.cwd(), { env: {} }), /SafetyBroker/);
+  await assert.rejects(runTirion("fix", process.cwd(), { stage: "implement", env: {} }), /SafetyBroker/);
 });
 
 const TIRION_BIN = ["/home/jake/.local/bin/tirion", "/usr/local/bin/tirion", "/usr/bin/tirion"].find((p) => existsSync(p));
@@ -373,6 +374,7 @@ test("real tirion subprocess is metered per call through the loopback broker pro
   const broker = brokerWith({ stateFile: join(dir, "broker.json") });
   try {
     const result = await runTirion("Say hi in five words.", dir, {
+      stage: "implement",
       broker,
       agentId: "tirion-real",
       tirionBin: TIRION_BIN,

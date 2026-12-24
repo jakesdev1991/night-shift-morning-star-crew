@@ -24,8 +24,30 @@ export const TIRION_PER_CALL_METERING = false as const;
 export const TIRION_BROKERED_PROXY = true as const;
 
 export const TIRION_BROKER_TOKEN_ENV = "NIGHT_SHIFT_TIRION_TOKEN";
-export const TIRION_DEFAULT_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b";
-export const TIRION_DEFAULT_UPSTREAM = "https://integrate.api.nvidia.com/v1";
+/** Tirion's model is a LiteLLM alias; the proxy owns the upstream deployment. */
+export const TIRION_DEFAULT_MODEL = "ns-reason-a";
+/**
+ * Tirion is a coding agent and belongs to the implement stage only, where
+ * tool-using file edits are the capability being bought. Proposal, critique,
+ * and synthesis are single JSON turns through the brokered LiteLLM lanes and
+ * must never launch Tirion. Enforced by assertTirionStage at every entry.
+ */
+export type TirionStage = "implement";
+export function assertTirionStage(stage: unknown): asserts stage is TirionStage {
+  if (stage !== "implement") {
+    throw new Error(
+      `tirion is implement-stage only (coding-agent capability); refusing stage ${String(stage)} — ` +
+      `proposal/critique/synthesis dispatch through the brokered LiteLLM lanes, never Tirion`,
+    );
+  }
+}
+/** Broker accounting rate for the default alias (Nemotron Super, see brokered-provider.ts). */
+const TIRION_ALIAS_PRICING: Record<string, ModelPricing> = {
+  "ns-reason-a": { inputUsdPerToken: 0.10e-6, outputUsdPerToken: 0.40e-6, reasoningUsdPerToken: 0.40e-6 },
+  "ns-reason-b": { inputUsdPerToken: 0.10e-6, outputUsdPerToken: 0.40e-6, reasoningUsdPerToken: 0.40e-6 },
+  "ns-implement-fallback-a": { inputUsdPerToken: 0.025e-6, outputUsdPerToken: 0.10e-6, reasoningUsdPerToken: 0.10e-6 },
+  "ns-implement-fallback-b": { inputUsdPerToken: 0.025e-6, outputUsdPerToken: 0.10e-6, reasoningUsdPerToken: 0.10e-6 },
+};
 
 export interface TirionResult {
   stdout: string;
@@ -52,7 +74,9 @@ export interface TirionEstimate {
  * loopback proxy accepts; the real upstream key stays in this process.
  */
 export const PROVIDER_ENV_KEYS = [
+  "LITELLM_API_KEY",
   "NVIDIA_API_KEY",
+  "NVIDIA_NIM_API_KEY",
   "OPENAI_API_KEY",
   "ANTHROPIC_API_KEY",
   "GEMINI_API_KEY",
@@ -121,11 +145,17 @@ export interface MeteredTirionLaunch {
   broker: SafetyBroker;
   cwd: string;
   prompt: string;
-  /** Model pinned in the generated provider profile; defaults to OMEGA_MODEL or the contest model. */
+  /** Must be "implement" — Tirion never serves proposal/critique/synthesis. */
+  stage: TirionStage;
+  /** LiteLLM alias pinned in the generated provider profile; defaults to ns-reason-a. */
   model?: string;
-  /** Upstream OpenAI-compatible base URL the proxy forwards to. */
+  /**
+   * Upstream the loopback broker proxy forwards to. Defaults to the LiteLLM
+   * proxy (LITELLM_BASE_URL + /v1). An explicit value must be that same proxy
+   * or a loopback test upstream; direct provider URLs are refused.
+   */
   upstreamBaseUrl?: string;
-  /** Env var holding the real upstream key (read by the proxy, never handed to the child). */
+  /** Env var holding the upstream key (read by the proxy, never handed to the child). Defaults to LITELLM_API_KEY. */
   upstreamApiKeyEnv?: string;
   /** Hard per-request output-token cap. */
   maxOutputTokens?: number;
@@ -145,6 +175,35 @@ export interface MeteredTirionLaunch {
 }
 
 /**
+ * Resolve and guard Tirion's upstream: the LiteLLM proxy, full stop.
+ * Tirion's requests flow child -> loopback SafetyBroker proxy -> LiteLLM
+ * proxy -> deployment, metered at both hops. A direct provider URL (the old
+ * NVIDIA default) is refused; the only other accepted value is a loopback
+ * test upstream. Missing LITELLM_BASE_URL fails closed.
+ */
+export function resolveTirionUpstream(explicit: string | undefined, env: NodeJS.ProcessEnv = process.env): string {
+  const normalize = (value: string): string => {
+    const url = new URL(value);
+    if (url.username || url.password) throw new Error("tirion upstream URL must not embed credentials");
+    return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
+  };
+  const proxyBase = env.LITELLM_BASE_URL?.trim();
+  const proxyUpstream = proxyBase ? `${normalize(proxyBase)}/v1`.replace(/\/v1\/v1$/, "/v1") : null;
+  if (!explicit) {
+    if (!proxyUpstream) {
+      throw new Error("LITELLM_BASE_URL is not set: tirion dispatches through the LiteLLM proxy behind the SafetyBroker; there is no direct upstream fallback");
+    }
+    return proxyUpstream;
+  }
+  const upstream = normalize(explicit);
+  const host = new URL(upstream).hostname;
+  const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(host);
+  if (proxyUpstream && upstream === proxyUpstream) return upstream;
+  if (loopback) return upstream;
+  throw new Error(`tirion upstream ${upstream} refused: upstream must be the LiteLLM proxy (LITELLM_BASE_URL) — direct provider dispatch was removed 2026-12-24`);
+}
+
+/**
  * Run Tirion headlessly with every provider request routed through the
  * loopback SafetyBroker proxy. The child gets a per-launch bearer token and a
  * generated provider profile; it never sees a provider key. Each request is
@@ -152,11 +211,12 @@ export interface MeteredTirionLaunch {
  */
 export async function runMeteredTirion(launch: MeteredTirionLaunch): Promise<TirionResult> {
   const env = launch.env ?? process.env;
+  assertTirionStage(launch.stage);
   if (!launch.prompt.trim()) throw new Error("tirion prompt must not be empty");
   if (launch.prompt.length > 8_000) throw new Error("tirion prompt exceeds 8000 characters");
-  const model = launch.model ?? env.OMEGA_MODEL ?? TIRION_DEFAULT_MODEL;
-  const pricing = launch.pricing ?? NIM_MODEL_PRICING[model] ?? pricingForModel(model);
-  const upstreamBaseUrl = launch.upstreamBaseUrl ?? env.NIGHT_SHIFT_TIRION_UPSTREAM_URL ?? TIRION_DEFAULT_UPSTREAM;
+  const model = launch.model ?? TIRION_DEFAULT_MODEL;
+  const pricing = launch.pricing ?? TIRION_ALIAS_PRICING[model] ?? NIM_MODEL_PRICING[model] ?? pricingForModel(model);
+  const upstreamBaseUrl = resolveTirionUpstream(launch.upstreamBaseUrl, env);
   const maxOutputTokens = launch.maxOutputTokens ?? 2048;
   const bin = resolveTirionBinary(launch.tirionBin, env);
   const ownedHome = launch.homeDir === undefined;
@@ -166,7 +226,7 @@ export async function runMeteredTirion(launch: MeteredTirionLaunch): Promise<Tir
     upstreamBaseUrl,
     model,
     pricing,
-    upstreamApiKeyEnv: launch.upstreamApiKeyEnv,
+    upstreamApiKeyEnv: launch.upstreamApiKeyEnv ?? "LITELLM_API_KEY",
     maxOutputTokens,
     agentId: launch.agentId ?? "tirion",
     scope: launch.scope,
@@ -229,6 +289,8 @@ export async function runTirion(
   prompt: string,
   cwd: string,
   options: {
+    /** Must be "implement" — Tirion never serves proposal/critique/synthesis. */
+    stage: TirionStage;
     broker?: SafetyBroker;
     agentId?: string;
     env?: NodeJS.ProcessEnv;
@@ -240,8 +302,9 @@ export async function runTirion(
     upstreamApiKeyEnv?: string;
     maxOutputTokens?: number;
     timeoutMs?: number;
-  } = {},
+  },
 ): Promise<TirionResult> {
+  assertTirionStage(options.stage);
   if (!prompt.trim()) throw new Error("tirion prompt must not be empty");
   if (prompt.length > 8_000) throw new Error("tirion prompt exceeds 8000 characters");
 
@@ -270,6 +333,7 @@ export async function runTirion(
   }
 
   return runMeteredTirion({
+    stage: options.stage,
     broker: options.broker,
     cwd,
     prompt,

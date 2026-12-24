@@ -70,7 +70,7 @@ export function createCrewTools(cwd: string, broker: SafetyBroker) {
       if (typeof prompt !== "string" || prompt.length > 8000 || !prompt.trim()) {
         throw new Error("prompt must be a non-empty string of at most 8000 characters");
       }
-      const result = await runTirion(prompt, cwd, { broker, agentId: "implementer-coordinator" });
+      const result = await runTirion(prompt, cwd, { stage: "implement", broker, agentId: "implementer-coordinator" });
       return { stdout: result.stdout.slice(-6000), stderr: result.stderr.slice(-3000) };
     },
   });

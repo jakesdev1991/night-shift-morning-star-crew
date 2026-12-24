@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { litellmEnvIssues } from "../routing/litellm.ts";
 
 /**
  * Load the run env file (default ~/ns6.env, override NIGHT_SHIFT_ENV_FILE)
@@ -23,11 +24,16 @@ export function loadRunEnvFile(env: NodeJS.ProcessEnv = process.env): string | n
   return path;
 }
 
+/**
+ * Runner preflight: the LiteLLM proxy is the only dispatch path, so a cycle
+ * refuses to start unless LITELLM_BASE_URL and LITELLM_API_KEY are set and
+ * the proxy config exists and lints clean (no proxy retries/fallbacks).
+ * Provider keys belong to the proxy process, not this one.
+ */
 export function requireRunEnv(env: NodeJS.ProcessEnv = process.env): void {
   loadRunEnvFile(env);
-  const missing = ["NVIDIA_NIM_API_KEY", "OMEGA_MODEL", "OMEGA_MODEL_BASE_URL", "NIGHT_SHIFT_ALLOWED_MODELS"]
-    .filter((key) => !env[key]?.trim());
-  if (missing.length > 0) {
-    throw new Error(`run env incomplete, refusing to start cycle: missing ${missing.join(", ")} (load ~/ns6.env or set NIGHT_SHIFT_ENV_FILE; values are never printed)`);
+  const issues = litellmEnvIssues(env);
+  if (issues.length > 0) {
+    throw new Error(`run env incomplete, refusing to start cycle: ${issues.join("; ")} (load ~/ns6.env or set NIGHT_SHIFT_ENV_FILE; values are never printed)`);
   }
 }
