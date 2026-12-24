@@ -35,12 +35,12 @@ model_list:
   # separate aliases the app selects explicitly; the proxy never falls back.
   - model_name: ns-implement-fallback-a
     litellm_params:
-      model: openai/qwen/qwen4-35b-a3b
+      model: openai/poolside/laguna-xs-2.1
       api_base: https://integrate.api.nvidia.com/v1
       api_key: os.environ/NVIDIA_NIM_API_KEY_A
   - model_name: ns-implement-fallback-b
     litellm_params:
-      model: openai/qwen/qwen4-35b-a3b
+      model: openai/poolside/laguna-xs-2.1
       api_base: https://integrate.api.nvidia.com/v1
       api_key: os.environ/NVIDIA_NIM_API_KEY_B
 
@@ -52,7 +52,7 @@ model_list:
       api_key: os.environ/NVIDIA_NIM_API_KEY_C
   - model_name: ns-implement-fallback-c
     litellm_params:
-      model: openai/qwen/qwen4-35b-a3b
+      model: openai/poolside/laguna-xs-2.1
       api_base: https://integrate.api.nvidia.com/v1
       api_key: os.environ/NVIDIA_NIM_API_KEY_C
 
@@ -71,17 +71,17 @@ model_list:
 
   - model_name: ns-implement-a
     litellm_params:
-      model: openai/poolside/laguna-xs-2.1
+      model: openai/qwen/qwen4-35b-a3b
       api_base: https://integrate.api.nvidia.com/v1
       api_key: os.environ/NVIDIA_NIM_API_KEY_A
   - model_name: ns-implement-b
     litellm_params:
-      model: openai/poolside/laguna-xs-2.1
+      model: openai/qwen/qwen4-35b-a3b
       api_base: https://integrate.api.nvidia.com/v1
       api_key: os.environ/NVIDIA_NIM_API_KEY_B
   - model_name: ns-implement-c
     litellm_params:
-      model: openai/poolside/laguna-xs-2.1
+      model: openai/qwen/qwen4-35b-a3b
       api_base: https://integrate.api.nvidia.com/v1
       api_key: os.environ/NVIDIA_NIM_API_KEY_C
 

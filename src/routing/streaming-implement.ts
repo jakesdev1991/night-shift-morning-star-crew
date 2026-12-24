@@ -234,12 +234,15 @@ export interface StreamingTimeouts {
   ttftMs?: number;
   /** Max gap between any chunks (heartbeats reset it). Default 180s. */
   idleMs?: number;
+  /** Hard total dispatch deadline; heartbeats cannot extend it. Default 420s. */
+  totalMs?: number;
 }
 
 export const DEFAULT_STREAMING_TIMEOUTS: Required<StreamingTimeouts> = {
   connectMs: 60_000, // proxy queueing exceeded 15s live 2026-12-24
   ttftMs: 180_000,
   idleMs: 180_000,
+  totalMs: 420_000,
 };
 
 /** Local bound on accumulated content+reasoning chars (output_cap). */
@@ -355,6 +358,7 @@ export function createStreamingImplementProvider(options: StreamingImplementOpti
     connectMs: positiveMs(options.timeouts?.connectMs, DEFAULT_STREAMING_TIMEOUTS.connectMs, "connectMs"),
     ttftMs: positiveMs(options.timeouts?.ttftMs, DEFAULT_STREAMING_TIMEOUTS.ttftMs, "ttftMs"),
     idleMs: positiveMs(options.timeouts?.idleMs, DEFAULT_STREAMING_TIMEOUTS.idleMs, "idleMs"),
+    totalMs: positiveMs(options.timeouts?.totalMs, DEFAULT_STREAMING_TIMEOUTS.totalMs, "totalMs"),
   };
   const maxStreamChars = options.maxStreamChars ?? DEFAULT_MAX_STREAM_CHARS;
   if (!Number.isSafeInteger(maxStreamChars) || maxStreamChars < 1) {
@@ -435,13 +439,16 @@ export function createStreamingImplementProvider(options: StreamingImplementOpti
       let connectTimer: unknown;
       let ttftTimer: unknown;
       let idleTimer: unknown;
+      let totalTimer: unknown;
       const clearTimers = (): void => {
         if (connectTimer !== undefined) timers.clearTimeout(connectTimer);
         if (ttftTimer !== undefined) timers.clearTimeout(ttftTimer);
         if (idleTimer !== undefined) timers.clearTimeout(idleTimer);
+        if (totalTimer !== undefined) timers.clearTimeout(totalTimer);
       };
       const armIdle = (): void => {
         if (idleTimer !== undefined) timers.clearTimeout(idleTimer);
+        if (totalTimer !== undefined) timers.clearTimeout(totalTimer);
         idleTimer = timers.setTimeout(() => {
           pendingCategory = "idle_timeout";
           controller.abort();
@@ -454,6 +461,10 @@ export function createStreamingImplementProvider(options: StreamingImplementOpti
           pendingCategory = "connect_timeout";
           controller.abort();
         }, timeouts.connectMs);
+        totalTimer = timers.setTimeout(() => {
+          pendingCategory = "idle_timeout";
+          controller.abort();
+        }, timeouts.totalMs);
         ttftTimer = timers.setTimeout(() => {
           pendingCategory = "ttft_timeout";
           controller.abort();
