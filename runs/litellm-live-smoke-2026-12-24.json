@@ -1,0 +1,21 @@
+{
+  "at": "2026-12-24T06:21:05.993Z",
+  "alias": "ns-implement-fallback-a",
+  "ms": 4738,
+  "ok": true,
+  "usage": {
+    "inputTokens": 28,
+    "outputTokens": 10,
+    "totalTokens": 232,
+    "reasoningTokens": 194
+  },
+  "broker": {
+    "committedTokens": 232,
+    "committedUsd": 0.0000211,
+    "reservedTokens": 0,
+    "reservedUsd": 0,
+    "openReservations": 0,
+    "exhausted": false
+  },
+  "excerpt": "{\"content\":\"LITELLM_SMOKE_OK\",\"toolCalls\":[],\"reasoning\":[{\"text\":\"Here's a thinking process:\\n\\n1.  **Analyze User Input:** The user says: \\\"Reply with exactly: LITELLM_SMOKE_OK\\\"\\n2.  **Identify the Task:** The instruction is clear: I need to output exactly the string \\\"LITELLM_SMOKE_OK\\\" and nothing else (no quotes, no extra text, no formatting).\\n3.  **Check Constraints:** \\\"exactly\\\" means th"
+}
