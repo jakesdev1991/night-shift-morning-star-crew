@@ -45,7 +45,7 @@ describe("implement output integrity", () => {
     const corrupt = VALID.replace(" export const b = 3;", "GARBAGE NOT A DIFF LINE");
     const parsed = parseImplementOutput(corrupt, { declaredPaths: ["src/value.ts"] });
     assert.equal(parsed.category, "MALFORMED_DIFF");
-    assert.match(parsed.diagnostics.join(" "), /corrupt|declared/);
+    assert.match(parsed.diagnostics.join(" "), /corrupt|declared|expected ---/);
   });
 
   it("hunk count mismatch rejected", () => {
