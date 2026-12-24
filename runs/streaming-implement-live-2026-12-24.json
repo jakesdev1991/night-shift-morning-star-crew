@@ -1,0 +1,97 @@
+{
+  "kind": "streaming-implement-live-evidence",
+  "date": "2026-12-24",
+  "startedAt": "2026-12-24T11:52:40.527Z",
+  "wallMs": 6358,
+  "transport": "streaming SSE via LiteLLM proxy (implement stage only)",
+  "route": {
+    "model": "ns-reason-a",
+    "account": "A",
+    "maxOutputTokens": 4096
+  },
+  "caps": {
+    "brokerMaxTokens": 20000,
+    "brokerMaxUsd": 0.01,
+    "brokerMaxRpm": 10
+  },
+  "dispatches": [
+    {
+      "seq": 1,
+      "stage": "implement",
+      "model": "ns-reason-a",
+      "account": "A",
+      "maxOutputTokens": 4096,
+      "outcome": "attempt"
+    },
+    {
+      "seq": 1,
+      "stage": "implement",
+      "model": "ns-reason-a",
+      "account": "A",
+      "maxOutputTokens": 4096,
+      "outcome": "success"
+    }
+  ],
+  "diagnostic": {
+    "stage": "implement",
+    "variantKind": "standalone",
+    "backend": "litellm",
+    "model": "ns-reason-a",
+    "account": "A",
+    "latencyMs": 6289,
+    "contentChars": 158,
+    "finishReason": "stop",
+    "servedModel": "ns-reason-a",
+    "correlationId": "ns-impl-a29fa3ac-080c-47bf-9c7c-1e2df292bc88",
+    "reasoningChars": 1103,
+    "contentSha256": "d1abca4d132124e266ae09d435476755ede929cae0fe52a0bba84860f72a3d1a",
+    "usage": {
+      "inputTokens": 198,
+      "outputTokens": 63,
+      "reasoningTokens": 332,
+      "totalTokens": 593
+    },
+    "category": "success",
+    "outcome": "success",
+    "patchChars": 84
+  },
+  "progressPhases": {
+    "connecting": 1,
+    "connected": 1,
+    "first_token": 1,
+    "chunk": 110,
+    "terminal": 1
+  },
+  "lastProgressElapsedMs": 6287,
+  "outcome": {
+    "ok": true,
+    "category": "success",
+    "patchChars": 84,
+    "patchSha256": "a0b5b1e62c9216be6faea8730c85bfde3775be003241aae30ab1ec9cba78c71d",
+    "summaryChars": 41,
+    "patchAppliesToBase": true,
+    "changedPaths": [
+      "src/b.ts"
+    ]
+  },
+  "settlements": [
+    {
+      "reservationId": "r1",
+      "agentId": "implement-engineer",
+      "reservedTokens": 4896,
+      "reservedUsd": 0.0017184,
+      "actualTokens": 593,
+      "actualUsd": 0.00017779999999999998,
+      "deltaTokens": -4303,
+      "deltaUsd": -0.0015406,
+      "overage": false
+    }
+  ],
+  "broker": {
+    "committedTokens": 593,
+    "committedUsd": 0.00017779999999999998,
+    "reservedTokens": 0,
+    "openReservations": 0,
+    "drained": true
+  }
+}
