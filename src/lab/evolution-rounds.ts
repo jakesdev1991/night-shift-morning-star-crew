@@ -778,8 +778,10 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
       let noRetry = false;
       let fallbackUsed = false;
       let useFallback = false;
+      let lastErrorFallbackEligible = false;
       let promptChars = 0;
       for (let attempt = 1; attempt <= 3 && !patch && !refused && !noRetry; attempt += 1) {
+        lastErrorFallbackEligible = false;
         try {
           const prompt = buildImplementPrompt({
             mission,
@@ -857,6 +859,16 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
               ? "timeout"
               : "implementation_error";
           const retryable = typeof error === "object" && error !== null ? (error as { retryable?: unknown }).retryable : undefined;
+          // Brokered implement failures carry their own fallback verdict
+          // (EMPTY_IMPLEMENTATION / truncated set fallbackEligible=true in
+          // brokered-evolution). Honour it: the category string alone is not
+          // a streaming outcome, so checking only the streaming set left
+          // empty implementations retrying the same reasoning lane that had
+          // just burned its whole cap (live 2026-12-24, standalone variant
+          // failed twice empty on ns-reason-a, fallback never engaged).
+          lastErrorFallbackEligible =
+            typeof error === "object" && error !== null &&
+            (error as { fallbackEligible?: unknown }).fallbackEligible === true;
           // Terminal streaming outcomes earn exactly one fallback attempt
           // on a different model (same pool, broker-metered):
           // provider_error, idle/connect/TTFT timeouts, truncated, and
@@ -866,6 +878,7 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
           // content failures (invalid JSON/schema/patch) keep the repair
           // attempt on the same lane instead. Bounded: at most 3 dispatches.
           const fallbackEligible =
+            lastErrorFallbackEligible ||
             failureCategory === "timeout" ||
             isStreamingFallbackEligible(failureCategory as StreamingOutcomeCategory);
           if (fallbackEligible && !fallbackUsed) {
@@ -887,6 +900,7 @@ export async function runOmegaEvolution(deps: EvolutionRoundsDeps): Promise<Evol
         });
         if (
           attempt >= 2 &&
+          !lastErrorFallbackEligible &&
           failureCategory !== "timeout" &&
           !isStreamingFallbackEligible(failureCategory as StreamingOutcomeCategory)
         ) noRetry = true;
