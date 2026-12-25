@@ -160,6 +160,7 @@ test("concurrent appends keep the chain valid", async () => {
 });
 
 test("sandbox: candidate worktree is writable, host root is not", async (t) => {
+  if (process.env.NS_CANDIDATE_SANDBOX === "1") { t.skip("already inside candidate sandbox; nested bwrap unavailable"); return; }
   if (!bwrapAvailable()) {
     t.skip("bwrap not available");
     return;

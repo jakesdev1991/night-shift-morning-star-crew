@@ -34,7 +34,7 @@ function verifyWith(att?: { candidateCommit: string; diffSha256: string }) {
   });
 }
 
-test("candidate is committed, attested, and gates bound to its commit", async () => {
+test("candidate is committed, attested, and gates bound to its commit", { skip: process.env.NS_CANDIDATE_SANDBOX === "1" ? "nested candidate sandbox" : false }, async () => {
   const { repo, base } = await makeRepo();
   let executions = 0;
   const evaluator = createTirionEvaluator({

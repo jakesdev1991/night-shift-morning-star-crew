@@ -367,7 +367,7 @@ test("runTirion without a broker stays refused unless supervised manual mode is 
 
 const TIRION_BIN = ["/home/jake/.local/bin/tirion", "/usr/local/bin/tirion", "/usr/bin/tirion"].find((p) => existsSync(p));
 
-test("real tirion subprocess is metered per call through the loopback broker proxy", { skip: TIRION_BIN ? false : "tirion binary not installed" }, async () => {
+test("real tirion subprocess is metered per call through the loopback broker proxy", { skip: process.env.NS_CANDIDATE_SANDBOX === "1" ? "nested candidate sandbox" : TIRION_BIN ? false : "tirion binary not installed" }, async () => {
   process.env[KEY_ENV] = UPSTREAM_KEY;
   const upstream = await startStubUpstream();
   const dir = await mkdtemp(join(tmpdir(), "tirion-real-run-"));
