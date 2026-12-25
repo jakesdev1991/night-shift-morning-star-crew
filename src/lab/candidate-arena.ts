@@ -110,14 +110,14 @@ export function buildCandidatePrBody(options: {
 /** Default real check runner: typecheck then tests with the absolute npm binary. */
 /** Env allowlist for untrusted candidate code: never provider credentials. */
 export function candidateCheckEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  const out: NodeJS.ProcessEnv = { HOME: "/nonexistent", CI: "1", npm_config_cache: ".npm-cache" };
+  const out: NodeJS.ProcessEnv = { HOME: "/nonexistent", CI: "1", npm_config_cache: ".npm-cache", NS_CANDIDATE_SANDBOX: "1" };
   for (const key of ["PATH", "LANG", "LC_ALL", "TERM"]) if (env[key] !== undefined) out[key] = env[key];
   return out;
 }
 
 export async function runCandidateChecks(worktree: string): Promise<CheckOutcome> {
   const npm = resolveBinary("npm");
-  const mode = resolveSandbox(undefined); // fail closed if bwrap unavailable
+  const mode = process.env.NS_CANDIDATE_SANDBOX === "1" ? "none" : resolveSandbox(undefined); // already inside candidate bwrap: nested unshare fails
   const step = async (args: string[], timeoutMs: number): Promise<{ ok: boolean; exitCode: number | null; output: string }> => {
     try {
       const cmd = mode === "bwrap" ? sandboxCommand(worktree, npm, args) : { file: npm, args };
