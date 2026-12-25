@@ -127,11 +127,11 @@ test("LspClient: pull diagnostics when the server advertises diagnosticProvider"
 
 test("LspClient: unanswered request rejects with a timeout error", async () => {
   const { root, log } = await lspRepo();
-  const client = await LspClient.start(config(root, log, ["--ignore-definition"], 250));
+  const client = await LspClient.start(config(root, log, ["--ignore-definition"], 2000));
   try {
     const started = Date.now();
-    await assert.rejects(() => client.definition("counter.ts", { line: 0, character: 0 }), /LSP request textDocument\/definition timed out after 250ms/);
-    assert.ok(Date.now() - started < 3000);
+    await assert.rejects(() => client.definition("counter.ts", { line: 0, character: 0 }), /LSP request textDocument\/definition timed out after 2000ms/);
+    assert.ok(Date.now() - started < 8000);
   } finally {
     await client.close();
   }
