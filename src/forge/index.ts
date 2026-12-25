@@ -29,3 +29,13 @@ export { composeContext, goalFiles, goalTokens } from "./context.ts";
 export type { ContextPackage, ContextSlice } from "./context.ts";
 export { createForgeRetrieval, describeForgeRetrieval } from "./retrieval-wiring.ts";
 export type { ForgeRetrieval, ForgeRetrievalOptions, ForgeRetrievalStatus, ForgeRetrievalCounters, RetrievalAvailability } from "./retrieval-wiring.ts";
+export {
+  defaultStructuralBackend, registerStructuralBackend, structuralBackendFor,
+  extractStructural, resolveReferences, summarizeStructural,
+} from "./structural.ts";
+export type {
+  StructuralBackend, StructuralReference, StructuralExtraction,
+  ResolvedReference, StructuralSummary,
+} from "./structural.ts";
+export { ProjectKnowledge } from "./knowledge.ts";
+export type { KnowledgeFact, KnowledgeFactInput, KnowledgeKind } from "./knowledge.ts";
