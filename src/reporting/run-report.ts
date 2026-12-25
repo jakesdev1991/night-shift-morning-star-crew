@@ -15,7 +15,7 @@ const isSuccess = (t: string): boolean =>
   t === "evolution.proposal_declined" ||
   /^(step\.done|cycle\.complete|smoke\.complete|run\.complete|mission\.planned|mission\.tournament|mission\.settled)$/.test(t);
 
-const isFailure = (t: string): boolean =>
+export const isFailure = (t: string): boolean =>
   /fail|error|blocked|abort/.test(t) || t === "evolution.critique_failed" || t === "evolution.proposal_failed";
 
 /** Summarize an append-only run log into the honest morning report. Unknowns stay visible as failures. */
