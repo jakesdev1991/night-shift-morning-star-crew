@@ -5,3 +5,8 @@ export type {
 } from "./director.ts";
 export { runTenCycleFixture } from "./fixture.ts";
 export type { TenCycleResult } from "./fixture.ts";
+export { runDirectedMission, outcomeFromMissionRun } from "./lifecycle.ts";
+export type {
+  DirectedMissionOptions, DirectedMissionResult, DirectedCycleResult, DirectedCycleContext,
+  DirectedLabOptions, EvolutionMissionRequest,
+} from "./lifecycle.ts";
