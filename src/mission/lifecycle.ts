@@ -17,6 +17,7 @@
  */
 import type { RunLog } from "../evidence/run-log.ts";
 import { runEvolutionMission, type MissionRun } from "../lab/mission.ts";
+import { promotePatch, type PromotePatchResult } from "./promotion.ts";
 import type { CandidateEvaluation, LabResult } from "../lab/tournament.ts";
 import type {
   CycleOutcome,
@@ -44,8 +45,10 @@ export interface DirectedMissionOptions {
   missionId: string;
   /** Lab mission kind; defaults to "evolution". */
   kind?: LabResult["mission"]["kind"];
-  /** Base commit the lab mission runs against for this invocation. */
+  /** Initial base commit for the mission; later cycles use the advanced ledger base. */
   baseCommit: string;
+  /** Repository the mission branch is promoted in; falls back to lab.repoRoot. */
+  repoRoot?: string;
   /** Lab mission options, or a per-cycle builder for target-specific wiring. */
   lab: DirectedLabOptions | ((context: DirectedCycleContext) => DirectedLabOptions | Promise<DirectedLabOptions>);
   /** Builds the lab mission goal for the selected target. */
@@ -114,6 +117,7 @@ export function outcomeFromMissionRun(
       certifier: identities.certifier,
       status: "verified",
       patchId,
+      patch: typeof winner.candidate.patch === "string" ? winner.candidate.patch : null,
       evidence: `tournament:selected winner:${winner.candidate.id} diff:${patchId} gates:[${gateEvidence(winner.evaluation)}]`,
     };
   }
@@ -146,15 +150,19 @@ export async function runDirectedMission(options: DirectedMissionOptions): Promi
   if (!options.proposer.trim() || !options.certifier.trim()) {
     throw new Error("mission: proposer and certifier identities are required");
   }
-  if (!options.baseCommit.trim()) throw new Error("mission: baseCommit is required for lab missions");
-
   const initial = director.mission(missionId);
   if (!initial) throw new Error(`mission: unknown mission ${missionId}`);
+  if (!initial.baseCommit && !options.baseCommit.trim()) {
+    throw new Error("mission: baseCommit is required for lab missions");
+  }
   if (initial.state === "completed" || initial.state === "stopped" || initial.state === "failed") {
     throw new Error(`mission: cannot run directed mission while ${initial.state}`);
   }
   if (initial.state === "planned") director.start(missionId);
   else director.resume(missionId);
+  if (!director.mission(missionId)!.baseCommit) {
+    director.setBaseCommit(missionId, options.baseCommit.trim());
+  }
 
   const limit = options.maxCyclesThisRun ?? initial.maxCycles;
   if (!Number.isInteger(limit) || limit < 1) throw new Error("mission: maxCyclesThisRun must be a positive integer");
@@ -170,12 +178,13 @@ export async function runDirectedMission(options: DirectedMissionOptions): Promi
     if (!target) break;
 
     const cycleNumber = mission.cyclesRun + 1;
+    const currentBaseCommit = mission.baseCommit ?? options.baseCommit;
     const context: DirectedCycleContext = { mission, target, cycle: cycleNumber };
     const resolvedLab = typeof options.lab === "function" ? await options.lab(context) : options.lab;
     const labMission: LabResult["mission"] = {
       kind: options.kind ?? "evolution",
       goal: options.goalFor ? options.goalFor(context) : `${mission.goal} — target ${target.id}: ${target.title}`,
-      baseCommit: options.baseCommit,
+      baseCommit: currentBaseCommit,
     };
     await options.runLog?.append("mission.director.cycle_start", {
       missionId,
@@ -214,6 +223,45 @@ export async function runDirectedMission(options: DirectedMissionOptions): Promi
       };
     }
 
+    const authorityRejected =
+      !outcome.certifier?.trim() ||
+      outcome.certifier === outcome.proposer ||
+      !outcome.patchId?.trim() ||
+      !outcome.evidence?.trim();
+    if (outcome.status === "verified" && !authorityRejected) {
+      const repoRoot = (options.repoRoot ?? resolvedLab.repoRoot ?? "").trim();
+      const baseForPromotion = outcome.baseCommit ?? currentBaseCommit;
+      const promotionResult: PromotePatchResult = repoRoot
+        ? await promotePatch({
+          repoRoot,
+          missionBranch: mission.missionBranch,
+          baseCommit: baseForPromotion,
+          patch: outcome.patch,
+          patchId: outcome.patchId ?? "",
+          targetId: target.id,
+          cycle: cycleNumber,
+        })
+        : { ok: false, reason: "mission promotion requires a repository root" };
+      if (!promotionResult.ok) {
+        outcome = {
+          ...outcome,
+          status: "failed",
+          certifier: null,
+          commit: null,
+          baseCommit: baseForPromotion,
+          failureClass: "patch-invalid",
+          failureText: `promotion refused: ${promotionResult.reason}`,
+        };
+      } else {
+        outcome = {
+          ...outcome,
+          commit: promotionResult.commit,
+          baseCommit: promotionResult.baseCommit,
+          evidence: `${outcome.evidence ?? ""}; promoted:branch=${promotionResult.branch} commit=${promotionResult.commit} base=${promotionResult.baseCommit} paths=${promotionResult.changedPaths.join(",")}`,
+        };
+      }
+    }
+
     const recorded = director.recordCycle(missionId, outcome);
     await options.runLog?.append("mission.director.cycle", {
       missionId,
@@ -222,6 +270,8 @@ export async function runDirectedMission(options: DirectedMissionOptions): Promi
       status: recorded.cycle.status,
       failureClass: recorded.cycle.failureClass,
       patchId: recorded.cycle.patchId,
+      commit: recorded.cycle.commit ?? null,
+      baseCommit: recorded.cycle.baseCommit ?? null,
       certifier: recorded.cycle.certifier,
       decision: recorded.decision.kind,
       promotionSeq: recorded.promotion?.seq ?? null,

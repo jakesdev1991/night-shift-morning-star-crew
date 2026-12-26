@@ -53,6 +53,12 @@ export interface CycleOutcome {
   patchId?: string | null;
   /** Verification evidence reference (test run, gate result). */
   evidence?: string | null;
+  /** Real patch artifact (unified diff) used for a verified outcome. */
+  patch?: string | null;
+  /** Commit created on the mission branch by a real promotion. */
+  commit?: string | null;
+  /** Recorded base commit the promoted patch applied to. */
+  baseCommit?: string | null;
   failureText?: string | null;
   failureClass?: FailureClass | null;
 }
@@ -84,6 +90,10 @@ export interface PromotionRecord {
   certifier: string;
   evidence: string;
   missionBranch: string;
+  /** Resulting commit on the mission branch for a real promotion. */
+  commit: string | null;
+  /** Recorded base commit the promotion applied to. */
+  baseCommit: string | null;
   recordedAt: string;
 }
 
@@ -92,6 +102,7 @@ export interface MissionRecord {
   goal: string;
   state: MissionState;
   missionBranch: string;
+  baseCommit: string | null;
   maxCycles: number;
   cyclesRun: number;
   currentTargetId: string | null;
@@ -130,7 +141,7 @@ const STRATEGY_BY_FAILURE: Record<FailureClass, string> = {
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS missions (
   id TEXT PRIMARY KEY, goal TEXT NOT NULL, state TEXT NOT NULL,
-  mission_branch TEXT NOT NULL, max_cycles INTEGER NOT NULL,
+  mission_branch TEXT NOT NULL, base_commit TEXT, max_cycles INTEGER NOT NULL,
   cycles_run INTEGER NOT NULL DEFAULT 0, current_target_id TEXT,
   strategy TEXT NOT NULL DEFAULT 'initial: evidence-ranked target selection',
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL
@@ -155,6 +166,7 @@ CREATE TABLE IF NOT EXISTS mission_promotions (
   mission_id TEXT NOT NULL, seq INTEGER NOT NULL, cycle INTEGER NOT NULL,
   target_id TEXT NOT NULL, patch_id TEXT NOT NULL, proposer TEXT NOT NULL,
   certifier TEXT NOT NULL, evidence TEXT NOT NULL, mission_branch TEXT NOT NULL,
+  commit_id TEXT, base_commit TEXT,
   recorded_at TEXT NOT NULL, PRIMARY KEY (mission_id, seq)
 );
 `;
@@ -176,13 +188,24 @@ export class MissionDirector {
     this.db = new DatabaseSync(path);
     this.db.exec("PRAGMA journal_mode = WAL;");
     this.db.exec(SCHEMA);
+    this.ensureColumn("missions", "base_commit", "TEXT");
+    this.ensureColumn("mission_promotions", "commit_id", "TEXT");
+    this.ensureColumn("mission_promotions", "base_commit", "TEXT");
+  }
+
+  /** Additive migration for stores created before Unit 2 promotion columns. */
+  private ensureColumn(table: string, column: string, definition: string): void {
+    const columns = this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+    if (!columns.some((entry) => entry.name === column)) {
+      this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    }
   }
 
   close(): void {
     this.db.close();
   }
 
-  createMission(input: { id: string; goal: string; maxCycles?: number }): MissionRecord {
+  createMission(input: { id: string; goal: string; maxCycles?: number; baseCommit?: string | null }): MissionRecord {
     if (!input.id.trim() || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(input.id)) {
       throw new Error("mission: id must be a safe identifier");
     }
@@ -192,10 +215,10 @@ export class MissionDirector {
     const stamp = now();
     this.db
       .prepare(
-        `INSERT INTO missions (id, goal, state, mission_branch, max_cycles, created_at, updated_at)
-         VALUES (?, ?, 'planned', ?, ?, ?, ?)`,
+        `INSERT INTO missions (id, goal, state, mission_branch, base_commit, max_cycles, created_at, updated_at)
+         VALUES (?, ?, 'planned', ?, ?, ?, ?, ?)`,
       )
-      .run(input.id, input.goal.trim(), `mission/${input.id}`, maxCycles, stamp, stamp);
+      .run(input.id, input.goal.trim(), `mission/${input.id}`, input.baseCommit?.trim() || null, maxCycles, stamp, stamp);
     return this.mission(input.id)!;
   }
 
@@ -204,7 +227,9 @@ export class MissionDirector {
     if (!row) return null;
     return {
       id: String(row.id), goal: String(row.goal), state: String(row.state) as MissionState,
-      missionBranch: String(row.mission_branch), maxCycles: Number(row.max_cycles),
+      missionBranch: String(row.mission_branch),
+      baseCommit: row.base_commit == null ? null : String(row.base_commit),
+      maxCycles: Number(row.max_cycles),
       cyclesRun: Number(row.cycles_run),
       currentTargetId: row.current_target_id == null ? null : String(row.current_target_id),
       strategy: String(row.strategy), createdAt: String(row.created_at), updatedAt: String(row.updated_at),
@@ -219,6 +244,18 @@ export class MissionDirector {
 
   private setState(id: string, state: MissionState): void {
     this.db.prepare("UPDATE missions SET state = ?, updated_at = ? WHERE id = ?").run(state, now(), id);
+  }
+
+  /** Record the initial base commit for a mission before its first cycle. */
+  setBaseCommit(id: string, baseCommit: string): MissionRecord {
+    const mission = this.requireMission(id);
+    if (!baseCommit.trim()) throw new Error("mission: baseCommit is required");
+    if (mission.baseCommit && mission.baseCommit !== baseCommit.trim()) {
+      throw new Error(`mission: base commit already recorded as ${mission.baseCommit}`);
+    }
+    this.db.prepare("UPDATE missions SET base_commit = ?, updated_at = ? WHERE id = ?")
+      .run(baseCommit.trim(), now(), id);
+    return this.mission(id)!;
   }
 
   start(id: string): MissionRecord {
@@ -379,7 +416,19 @@ export class MissionDirector {
       else if (outcome.certifier === outcome.proposer) rejected = `self-certification by ${outcome.proposer} refused`;
       else if (!outcome.patchId?.trim()) rejected = "verified outcome without a patch identity";
       else if (!outcome.evidence?.trim()) rejected = "verified outcome without verification evidence";
+      else if (mission.baseCommit) {
+        if (typeof outcome.patch !== "string" || !outcome.patch.trim()) {
+          rejected = "verified outcome without a real patch artifact (a patch id is not a patch)";
+        } else if (!/^(diff --git |--- .+\r?\n\+\+\+ )/m.test(outcome.patch)) {
+          rejected = "verified outcome patch artifact is not a unified diff";
+        } else if (!outcome.commit || !/^[a-f0-9]{40,64}$/.test(outcome.commit)) {
+          rejected = "verified outcome without a promoted commit on the mission branch";
+        }
+      }
     }
+    const rejectedClass: FailureClass = rejected && /patch|promoted commit/i.test(rejected)
+      ? "patch-invalid"
+      : "gate-rejected";
 
     const recordedAt = now();
     this.db
@@ -390,7 +439,7 @@ export class MissionDirector {
       .run(
         missionId, cycleNumber, outcome.targetId, outcome.proposer, outcome.certifier ?? null,
         rejected ? "failed" : outcome.status, outcome.patchId ?? null, outcome.evidence ?? null,
-        rejected ? "gate-rejected" : failureClass, rejected ?? outcome.failureText ?? null, recordedAt,
+        rejected ? rejectedClass : failureClass, rejected ?? outcome.failureText ?? null, recordedAt,
       );
     this.db.prepare("UPDATE missions SET cycles_run = ?, updated_at = ? WHERE id = ?")
       .run(cycleNumber, recordedAt, missionId);
@@ -398,12 +447,12 @@ export class MissionDirector {
     const cycle: CycleRecord = {
       ...outcome, missionId, cycle: cycleNumber,
       status: rejected ? "failed" : outcome.status,
-      failureClass: rejected ? "gate-rejected" : failureClass,
+      failureClass: rejected ? rejectedClass : failureClass,
       failureText: rejected ?? outcome.failureText ?? null, recordedAt,
     };
 
     if (outcome.status === "verified" && !rejected) {
-      promotion = this.promote(mission, cycle);
+      promotion = this.promote(mission, cycle, outcome.baseCommit ?? mission.baseCommit ?? null, outcome.commit ?? null);
       this.db.prepare("UPDATE mission_targets SET status = 'done' WHERE mission_id = ? AND target_id = ?")
         .run(missionId, outcome.targetId);
     }
@@ -412,22 +461,28 @@ export class MissionDirector {
     return { cycle, decision, promotion };
   }
 
-  private promote(mission: MissionRecord, cycle: CycleRecord): PromotionRecord {
+  private promote(mission: MissionRecord, cycle: CycleRecord, baseCommit: string | null, commit: string | null): PromotionRecord {
     const row = this.db.prepare("SELECT COALESCE(MAX(seq), 0) AS max_seq FROM mission_promotions WHERE mission_id = ?")
       .get(mission.id) as { max_seq: number };
     const seq = Number(row.max_seq) + 1;
     const recordedAt = now();
     this.db
       .prepare(
-        `INSERT INTO mission_promotions (mission_id, seq, cycle, target_id, patch_id, proposer, certifier, evidence, mission_branch, recorded_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO mission_promotions (mission_id, seq, cycle, target_id, patch_id, proposer, certifier, evidence, mission_branch, commit_id, base_commit, recorded_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(mission.id, seq, cycle.cycle, cycle.targetId, cycle.patchId!, cycle.proposer,
-        cycle.certifier!, cycle.evidence!, mission.missionBranch, recordedAt);
+        cycle.certifier!, cycle.evidence!, mission.missionBranch, commit, baseCommit, recordedAt);
+    if (commit) {
+      // Advance the recorded base so the next cycle runs against this commit.
+      this.db.prepare("UPDATE missions SET base_commit = ?, updated_at = ? WHERE id = ?")
+        .run(commit, recordedAt, mission.id);
+    }
     return {
       missionId: mission.id, seq, cycle: cycle.cycle, targetId: cycle.targetId,
       patchId: cycle.patchId!, proposer: cycle.proposer, certifier: cycle.certifier!,
-      evidence: cycle.evidence!, missionBranch: mission.missionBranch, recordedAt,
+      evidence: cycle.evidence!, missionBranch: mission.missionBranch,
+      commit, baseCommit, recordedAt,
     };
   }
 
@@ -440,6 +495,8 @@ export class MissionDirector {
       targetId: String(row.target_id), patchId: String(row.patch_id),
       proposer: String(row.proposer), certifier: String(row.certifier),
       evidence: String(row.evidence), missionBranch: String(row.mission_branch),
+      commit: row.commit_id == null ? null : String(row.commit_id),
+      baseCommit: row.base_commit == null ? null : String(row.base_commit),
       recordedAt: String(row.recorded_at),
     }));
   }
