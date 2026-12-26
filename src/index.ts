@@ -136,7 +136,7 @@ export type { RepositoryAtlas, IndexResult, ContextPackage, EvidenceStatus, Veri
 export { hybridRetrieve, composeContext, readVerifiedSource, auditClaims } from "./forge/index.ts";
 export { createForgeRetrieval, describeForgeRetrieval } from "./forge/index.ts";
 export type { ForgeRetrieval, ForgeRetrievalOptions, ForgeRetrievalStatus } from "./forge/index.ts";
-export { MissionDirector, classifyFailure, runTenCycleFixture, runDirectedMission, outcomeFromMissionRun } from "./mission/index.ts";
+export { MissionDirector, classifyFailure, runTenCycleFixture, runDirectedMission, outcomeFromMissionRun, promotePatch, resolveCommit } from "./mission/index.ts";
 export type {
   MissionState, DecisionKind, FailureClass, EvidenceComponent, CandidateTarget,
   RankedTarget, CycleOutcome, CycleRecord, DecisionRecord, PromotionRecord, MissionRecord,
