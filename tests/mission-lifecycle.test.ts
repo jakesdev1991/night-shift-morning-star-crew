@@ -1,10 +1,42 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MissionDirector, runDirectedMission, type DirectedLabOptions } from "../src/mission/index.ts";
 import { RunLog, verifyRunLog } from "../src/evidence/run-log.ts";
+
+const exec = promisify(execFile);
+
+async function git(cwd: string, ...args: string[]): Promise<string> {
+  const result = await exec("git", args, { cwd });
+  return result.stdout.trim();
+}
+
+async function initRepo(dir: string): Promise<string> {
+  await mkdir(join(dir, "src"), { recursive: true });
+  await writeFile(join(dir, "src", "b.ts"), "export const b = 1;\n");
+  await git(dir, "init", "-q");
+  await git(dir, "config", "user.name", "Test User");
+  await git(dir, "config", "user.email", "test@example.com");
+  await git(dir, "add", "src/b.ts");
+  await git(dir, "commit", "-q", "-m", "base");
+  return git(dir, "rev-parse", "HEAD");
+}
+
+function bumpPatch(from: number, to: number): string {
+  return [
+    "diff --git a/src/b.ts b/src/b.ts",
+    "--- a/src/b.ts",
+    "+++ b/src/b.ts",
+    "@@ -1 +1 @@",
+    `-export const b = ${from};`,
+    `+export const b = ${to};`,
+    "",
+  ].join("\n");
+}
 
 function passingEval() {
   return {
@@ -44,12 +76,19 @@ test("directed mission runs real Evolution Lab cycles and records verified promo
   const director = new MissionDirector(join(dir, "mission.db"));
   t.after(() => director.close());
   seeded(director);
+  const repo = join(dir, "repo");
+  const base = await initRepo(repo);
   const seenGoals: string[] = [];
+  let calls = 0;
   const lab: DirectedLabOptions = {
     memory: { recall: async () => [] },
     plan: async (mission) => {
       seenGoals.push(mission.goal);
-      return [{ id: "c1", description: "tighten validation", changedPaths: ["src/b.ts"] }];
+      calls += 1;
+      return [{
+        id: `c${calls}`, description: "tighten validation", changedPaths: ["src/b.ts"],
+        patch: bumpPatch(calls, calls + 1),
+      }];
     },
     evaluate: async () => passingEval(),
     maxCandidates: 1,
@@ -57,7 +96,7 @@ test("directed mission runs real Evolution Lab cycles and records verified promo
   };
 
   const result = await runDirectedMission({
-    director, missionId: "m1", baseCommit: "abc123", lab,
+    director, missionId: "m1", baseCommit: base, repoRoot: repo, lab,
     proposer: "lab-implementer", certifier: "lab-gates", runLog,
   });
 
@@ -67,15 +106,19 @@ test("directed mission runs real Evolution Lab cycles and records verified promo
   assert.ok(seenGoals[0].includes("alpha"), "real lab mission goal carries the ranked target");
   assert.ok(seenGoals[1].includes("beta"));
   assert.equal(director.cycles("m1").length, 2);
-  assert.deepEqual(director.promotions("m1").map((promotion) => promotion.patchId), ["candidate:c1", "candidate:c1"]);
-  for (const cycle of result.cycles) {
+  assert.deepEqual(director.promotions("m1").map((promotion) => promotion.patchId), ["candidate:c1", "candidate:c2"]);
+  for (const [index, cycle] of result.cycles.entries()) {
     assert.equal(cycle.cycleRecord.status, "verified");
     assert.equal(cycle.promotion?.proposer, "lab-implementer");
     assert.equal(cycle.promotion?.certifier, "lab-gates");
-    assert.match(cycle.cycleRecord.evidence ?? "", /tournament:selected winner:c1/);
+    assert.match(cycle.promotion?.commit ?? "", /^[a-f0-9]{40}$/);
+    assert.match(cycle.cycleRecord.evidence ?? "", new RegExp(`tournament:selected winner:c${index + 1}`));
     assert.ok(cycle.lab, "the real lab MissionRun is returned for the cycle");
     assert.equal(cycle.lab?.tournament.status, "selected");
   }
+  const commits = result.cycles.map((cycle) => cycle.promotion?.commit ?? "");
+  assert.equal(await git(repo, "rev-parse", "mission/m1"), commits[1]);
+  assert.equal(await git(repo, "rev-parse", "mission/m1^"), commits[0]);
   const raw = await readFile(logPath, "utf8");
   assert.match(raw, /mission\.start/, "real lab lifecycle logging ran");
   assert.match(raw, /mission\.tournament/);
@@ -115,6 +158,8 @@ test("abort interrupts the durable mission and a later call resumes from the led
   const director = new MissionDirector(join(dir, "mission.db"));
   t.after(() => director.close());
   seeded(director);
+  const repo = join(dir, "repo");
+  const base = await initRepo(repo);
   const controller = new AbortController();
   const baseLab = {
     memory: { recall: async () => [] },
@@ -123,7 +168,7 @@ test("abort interrupts the durable mission and a later call resumes from the led
   };
 
   const interrupted = await runDirectedMission({
-    director, missionId: "m1", baseCommit: "abc123", proposer: "lab-implementer", certifier: "lab-gates",
+    director, missionId: "m1", baseCommit: base, repoRoot: repo, proposer: "lab-implementer", certifier: "lab-gates",
     lab: {
       ...baseLab,
       signal: controller.signal,
@@ -141,15 +186,23 @@ test("abort interrupts the durable mission and a later call resumes from the led
   assert.equal(interrupted.cycles.length, 0);
   assert.equal(director.mission("m1")?.cyclesRun, 0);
 
+  let calls = 0;
   const resumed = await runDirectedMission({
-    director, missionId: "m1", baseCommit: "abc123", proposer: "lab-implementer", certifier: "lab-gates",
+    director, missionId: "m1", baseCommit: base, repoRoot: repo, proposer: "lab-implementer", certifier: "lab-gates",
     lab: {
       ...baseLab,
-      plan: async () => [{ id: "c1", description: "tighten validation", changedPaths: ["src/b.ts"] }],
+      plan: async () => {
+        calls += 1;
+        return [{
+          id: `c${calls}`, description: "tighten validation", changedPaths: ["src/b.ts"],
+          patch: bumpPatch(calls, calls + 1),
+        }];
+      },
     },
   });
   assert.equal(resumed.state, "completed");
   assert.equal(director.promotions("m1").length, 2);
+  assert.equal(await git(repo, "rev-parse", "mission/m1"), director.promotions("m1")[1].commit);
 });
 
 test("self-certification is rejected and ledgered even when the lab selects a winner", async (t) => {
