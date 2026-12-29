@@ -16,8 +16,14 @@
  * the ledger.
  */
 import type { RunLog } from "../evidence/run-log.ts";
+import { Forge } from "../forge/forge.ts";
 import { runEvolutionMission, type MissionRun } from "../lab/mission.ts";
 import { promotePatch, type PromotePatchResult } from "./promotion.ts";
+import {
+  discoverForgeTargets,
+  refreshForgeIndexForCommit,
+  type ForgeRefreshResult,
+} from "./forge-refresh.ts";
 import type { CandidateEvaluation, LabResult } from "../lab/tournament.ts";
 import type {
   CycleOutcome,
@@ -61,6 +67,11 @@ export interface DirectedMissionOptions {
   maxCyclesThisRun?: number;
   /** Optional durable log for director lifecycle events. */
   runLog?: RunLog;
+  /**
+   * Forge instance whose store holds the mission index. When omitted, a
+   * lexical Forge is opened at repoRoot only after a successful promotion.
+   */
+  forge?: Forge;
 }
 
 export interface DirectedCycleResult {
@@ -71,6 +82,8 @@ export interface DirectedCycleResult {
   cycleRecord: CycleRecord;
   decision: DecisionRecord;
   promotion: PromotionRecord | null;
+  /** Forge re-index result after a committed promotion, or null when no promotion happened. */
+  forgeRefresh: ForgeRefreshResult | null;
 }
 
 export interface DirectedMissionResult {
@@ -196,6 +209,7 @@ export async function runDirectedMission(options: DirectedMissionOptions): Promi
 
     let lab: MissionRun | null = null;
     let outcome: CycleOutcome;
+    let promotedChangedPaths: string[] = [];
     try {
       lab = await runEvolutionMission({ ...resolvedLab, mission: labMission });
       outcome = outcomeFromMissionRun(target.id, lab, {
@@ -253,12 +267,81 @@ export async function runDirectedMission(options: DirectedMissionOptions): Promi
           failureText: `promotion refused: ${promotionResult.reason}`,
         };
       } else {
+        promotedChangedPaths = promotionResult.changedPaths;
         outcome = {
           ...outcome,
           commit: promotionResult.commit,
           baseCommit: promotionResult.baseCommit,
           evidence: `${outcome.evidence ?? ""}; promoted:branch=${promotionResult.branch} commit=${promotionResult.commit} base=${promotionResult.baseCommit} paths=${promotionResult.changedPaths.join(",")}`,
         };
+      }
+    }
+
+    // After a real promotion, re-index Forge at the promoted commit and admit
+    // any newly discovered targets before the director decides what runs next.
+    let forgeRefresh: ForgeRefreshResult | null = null;
+    let forgeRefreshFailed = false;
+    let refreshAdmissions: Array<{ targetId: string; action: "added" | "updated" | "unchanged" | "skipped" }> = [];
+    if (outcome.status === "verified" && outcome.commit && outcome.baseCommit) {
+      const repoRoot = (options.repoRoot ?? resolvedLab.repoRoot ?? "").trim();
+      const expectedCommit = outcome.commit;
+      const baseCommit = outcome.baseCommit;
+      if (!repoRoot) {
+        forgeRefresh = {
+          ok: false, expectedCommit, actualCommit: null,
+          reason: "forge re-index requires a repository root",
+        };
+        forgeRefreshFailed = true;
+      } else {
+        let ownedForge: Forge | null = null;
+        try {
+          const forge = options.forge ?? (ownedForge = Forge.open(repoRoot));
+          const refreshed = await refreshForgeIndexForCommit({
+            repoRoot,
+            commit: expectedCommit,
+            store: forge.store,
+            signal: resolvedLab.signal,
+          });
+          forgeRefresh = refreshed;
+          if (refreshed.ok) {
+            try {
+              const discovered = await discoverForgeTargets({
+                repoRoot,
+                store: forge.store,
+                commit: expectedCommit,
+                baseCommit,
+                changedPaths: promotedChangedPaths,
+                generation: refreshed.generation,
+              });
+              for (const target of discovered.targets) {
+                refreshAdmissions.push(director.admitTarget(missionId, target, {
+                  commit: expectedCommit,
+                  source: target.provenance,
+                }));
+              }
+            } catch (error) {
+              const message = error instanceof Error ? error.message : String(error);
+              forgeRefresh = {
+                ok: false, expectedCommit,
+                actualCommit: forge.store.current()?.commit ?? null,
+                reason: `forge discovery failed: ${message}`,
+              };
+              forgeRefreshFailed = true;
+              refreshAdmissions = [];
+            }
+          } else {
+            forgeRefreshFailed = true;
+          }
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          forgeRefresh = {
+            ok: false, expectedCommit, actualCommit: null,
+            reason: `forge re-index failed: ${message}`,
+          };
+          forgeRefreshFailed = true;
+        } finally {
+          ownedForge?.close();
+        }
       }
     }
 
@@ -277,6 +360,51 @@ export async function runDirectedMission(options: DirectedMissionOptions): Promi
       promotionSeq: recorded.promotion?.seq ?? null,
       explanation: recorded.decision.explanation,
     });
+    if (forgeRefresh && outcome.commit) {
+      if (forgeRefresh.ok) {
+        const added = refreshAdmissions.filter((entry) => entry.action === "added").length;
+        const updated = refreshAdmissions.filter((entry) => entry.action === "updated").length;
+        const skipped = refreshAdmissions.filter((entry) => entry.action === "skipped").length;
+        director.recordForgeRefresh(missionId, {
+          cycle: recorded.cycle.cycle,
+          status: "ok",
+          expectedCommit: outcome.commit,
+          indexCommit: forgeRefresh.commit,
+          generation: forgeRefresh.generation,
+          discovered: refreshAdmissions.length,
+          added,
+          updated,
+          skipped,
+        });
+        await options.runLog?.append("mission.director.forge_refresh", {
+          missionId,
+          cycle: recorded.cycle.cycle,
+          targetId: target.id,
+          commit: outcome.commit,
+          generation: forgeRefresh.generation,
+          discovered: refreshAdmissions.length,
+          added,
+          updated,
+          skipped,
+        });
+      } else {
+        director.recordForgeRefresh(missionId, {
+          cycle: recorded.cycle.cycle,
+          status: "failed",
+          expectedCommit: outcome.commit,
+          indexCommit: forgeRefresh.actualCommit,
+          reason: forgeRefresh.reason,
+        });
+        await options.runLog?.append("mission.director.forge_refresh_failed", {
+          missionId,
+          cycle: recorded.cycle.cycle,
+          targetId: target.id,
+          commit: outcome.commit,
+          reason: forgeRefresh.reason,
+        });
+        director.fail(missionId);
+      }
+    }
     cycles.push({
       targetId: target.id,
       cycle: recorded.cycle.cycle,
@@ -285,7 +413,9 @@ export async function runDirectedMission(options: DirectedMissionOptions): Promi
       cycleRecord: recorded.cycle,
       decision: recorded.decision,
       promotion: recorded.promotion,
+      forgeRefresh,
     });
+    if (forgeRefreshFailed) break;
   }
 
   return {

@@ -106,6 +106,8 @@ async function walk(root: string, relDir: string, state: WalkState): Promise<voi
   entries.sort((a, b) => a.name.localeCompare(b.name));
   for (const entry of entries) {
     const rel = relDir ? `${relDir}/${entry.name}` : entry.name;
+    // A linked worktree has a `.git` file at its root; it is git metadata, not source.
+    if (entry.isFile() && entry.name === ".git") continue;
     if (entry.isSymbolicLink()) {
       state.skipped.symlink = (state.skipped.symlink ?? 0) + 1;
       continue;

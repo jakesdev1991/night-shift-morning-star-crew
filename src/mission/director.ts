@@ -97,6 +97,45 @@ export interface PromotionRecord {
   recordedAt: string;
 }
 
+export interface ForgeRefreshRecord {
+  missionId: string;
+  seq: number;
+  cycle: number;
+  status: "ok" | "failed";
+  expectedCommit: string;
+  indexCommit: string | null;
+  generation: number | null;
+  reason: string | null;
+  discovered: number;
+  added: number;
+  updated: number;
+  skipped: number;
+  recordedAt: string;
+}
+
+export interface TargetChangeRecord {
+  missionId: string;
+  seq: number;
+  targetId: string;
+  oldTitle: string | null;
+  newTitle: string;
+  oldEvidence: string | null;
+  newEvidence: string;
+  reason: string;
+  commit: string | null;
+  recordedAt: string;
+}
+
+export interface LedgerTarget extends RankedTarget {
+  status: string;
+}
+
+export interface TargetAdmission {
+  targetId: string;
+  action: "added" | "updated" | "unchanged" | "skipped";
+  reason?: string;
+}
+
 export interface MissionRecord {
   id: string;
   goal: string;
@@ -168,6 +207,20 @@ CREATE TABLE IF NOT EXISTS mission_promotions (
   certifier TEXT NOT NULL, evidence TEXT NOT NULL, mission_branch TEXT NOT NULL,
   commit_id TEXT, base_commit TEXT,
   recorded_at TEXT NOT NULL, PRIMARY KEY (mission_id, seq)
+);
+CREATE TABLE IF NOT EXISTS mission_target_changes (
+  mission_id TEXT NOT NULL, seq INTEGER NOT NULL, target_id TEXT NOT NULL,
+  old_title TEXT, new_title TEXT NOT NULL, old_evidence TEXT, new_evidence TEXT NOT NULL,
+  reason TEXT NOT NULL, commit_id TEXT, recorded_at TEXT NOT NULL,
+  PRIMARY KEY (mission_id, seq)
+);
+CREATE TABLE IF NOT EXISTS mission_forge_refreshes (
+  mission_id TEXT NOT NULL, seq INTEGER NOT NULL, cycle INTEGER NOT NULL,
+  status TEXT NOT NULL, expected_commit TEXT NOT NULL, index_commit TEXT,
+  generation INTEGER, reason TEXT, discovered INTEGER NOT NULL DEFAULT 0,
+  added INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL DEFAULT 0,
+  skipped INTEGER NOT NULL DEFAULT 0, recorded_at TEXT NOT NULL,
+  PRIMARY KEY (mission_id, seq)
 );
 `;
 
@@ -275,6 +328,14 @@ export class MissionDirector {
     return this.mission(id)!;
   }
 
+  /** Fail closed: stop a non-terminal mission so no further cycle runs. */
+  fail(id: string): MissionRecord {
+    const mission = this.requireMission(id);
+    if (mission.state === "completed" || mission.state === "stopped" || mission.state === "failed") return mission;
+    this.setState(id, "failed");
+    return this.mission(id)!;
+  }
+
   /** Resume after interruption (or process death) from the durable ledger. */
   resume(id: string): MissionRecord {
     const mission = this.requireMission(id);
@@ -305,10 +366,163 @@ export class MissionDirector {
     return { ...target, score, explanation: this.explainScore(target, score) };
   }
 
+  /**
+   * Admit a discovered target into the ledger without duplicating a completed,
+   * promoted, or existing identity. Existing candidates are updated when their
+   * evidence changes, and every update is recorded in the target change log.
+   */
+  admitTarget(
+    missionId: string,
+    target: CandidateTarget,
+    context: { commit?: string | null; source?: string | null; reason?: string } = {},
+  ): TargetAdmission {
+    this.requireMission(missionId);
+    if (!target.id.trim() || !target.title.trim()) throw new Error("mission: target id and title are required");
+    for (const component of target.evidence) {
+      if (!component.source?.trim()) throw new Error("mission: every evidence component needs a source");
+      if (!Number.isFinite(component.value) || component.value < 0 || component.value > 1) {
+        throw new Error("mission: evidence values must be in [0, 1]");
+      }
+    }
+    const existing = this.db
+      .prepare("SELECT title, evidence, status FROM mission_targets WHERE mission_id = ? AND target_id = ?")
+      .get(missionId, target.id) as { title: string; evidence: string; status: string } | undefined;
+    if (existing) {
+      const promoted = this.db
+        .prepare("SELECT 1 AS found FROM mission_promotions WHERE mission_id = ? AND target_id = ? LIMIT 1")
+        .get(missionId, target.id) as { found: number } | undefined;
+      if (existing.status === "done" || promoted) {
+        return { targetId: target.id, action: "skipped", reason: "target is already completed or promoted" };
+      }
+      const newEvidence = JSON.stringify(target.evidence);
+      if (existing.status === "candidate" && existing.title === target.title && existing.evidence === newEvidence) {
+        return { targetId: target.id, action: "unchanged" };
+      }
+      const score = scoreEvidence(target.evidence);
+      this.db
+        .prepare("UPDATE mission_targets SET title = ?, evidence = ?, score = ? WHERE mission_id = ? AND target_id = ?")
+        .run(target.title, newEvidence, score, missionId, target.id);
+      const seqRow = this.db
+        .prepare("SELECT COALESCE(MAX(seq), 0) AS max_seq FROM mission_target_changes WHERE mission_id = ?")
+        .get(missionId) as { max_seq: number };
+      const reason = context.reason ?? context.source ?? "evidence changed";
+      this.db
+        .prepare(
+          `INSERT INTO mission_target_changes (mission_id, seq, target_id, old_title, new_title, old_evidence, new_evidence, reason, commit_id, recorded_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(missionId, Number(seqRow.max_seq) + 1, target.id, existing.title, target.title, existing.evidence, newEvidence, reason, context.commit ?? null, now());
+      return { targetId: target.id, action: "updated", reason };
+    }
+    const score = scoreEvidence(target.evidence);
+    this.db
+      .prepare(
+        `INSERT INTO mission_targets (mission_id, target_id, title, evidence, score)
+         VALUES (?, ?, ?, ?, ?)`,
+      )
+      .run(missionId, target.id, target.title, JSON.stringify(target.evidence), score);
+    return { targetId: target.id, action: "added" };
+  }
+
   private explainScore(target: CandidateTarget, score: number): string {
     if (!target.evidence.length) return `${target.id}: no evidence recorded, score 0`;
     const parts = target.evidence.map((e) => `${e.component}=${e.value.toFixed(2)} (${e.source})`);
     return `${target.id}: score ${score.toFixed(3)} from ${parts.join(", ")}`;
+  }
+
+  /** All ledger targets with their status (candidate or done). */
+  targets(missionId: string): LedgerTarget[] {
+    const rows = this.db
+      .prepare("SELECT * FROM mission_targets WHERE mission_id = ? ORDER BY target_id")
+      .all(missionId) as Array<Record<string, unknown>>;
+    return rows.map((row) => {
+      const target: CandidateTarget = {
+        id: String(row.target_id), title: String(row.title),
+        evidence: JSON.parse(String(row.evidence)) as EvidenceComponent[],
+      };
+      const score = Number(row.score);
+      return {
+        ...target, score, explanation: this.explainScore(target, score), status: String(row.status),
+      };
+    });
+  }
+
+  targetChanges(missionId: string): TargetChangeRecord[] {
+    const rows = this.db
+      .prepare("SELECT * FROM mission_target_changes WHERE mission_id = ? ORDER BY seq")
+      .all(missionId) as Array<Record<string, unknown>>;
+    return rows.map((row) => ({
+      missionId, seq: Number(row.seq), targetId: String(row.target_id),
+      oldTitle: row.old_title == null ? null : String(row.old_title),
+      newTitle: String(row.new_title),
+      oldEvidence: row.old_evidence == null ? null : String(row.old_evidence),
+      newEvidence: String(row.new_evidence),
+      reason: String(row.reason),
+      commit: row.commit_id == null ? null : String(row.commit_id),
+      recordedAt: String(row.recorded_at),
+    }));
+  }
+
+  recordForgeRefresh(
+    missionId: string,
+    input: {
+      cycle: number;
+      status: "ok" | "failed";
+      expectedCommit: string;
+      indexCommit?: string | null;
+      generation?: number | null;
+      reason?: string | null;
+      discovered?: number;
+      added?: number;
+      updated?: number;
+      skipped?: number;
+    },
+  ): ForgeRefreshRecord {
+    this.requireMission(missionId);
+    const seqRow = this.db
+      .prepare("SELECT COALESCE(MAX(seq), 0) AS max_seq FROM mission_forge_refreshes WHERE mission_id = ?")
+      .get(missionId) as { max_seq: number };
+    const seq = Number(seqRow.max_seq) + 1;
+    const recordedAt = now();
+    this.db
+      .prepare(
+        `INSERT INTO mission_forge_refreshes (mission_id, seq, cycle, status, expected_commit, index_commit, generation, reason, discovered, added, updated, skipped, recorded_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        missionId, seq, input.cycle, input.status, input.expectedCommit,
+        input.indexCommit ?? null, input.generation ?? null, input.reason ?? null,
+        input.discovered ?? 0, input.added ?? 0, input.updated ?? 0, input.skipped ?? 0, recordedAt,
+      );
+    return {
+      missionId, seq, cycle: input.cycle, status: input.status,
+      expectedCommit: input.expectedCommit,
+      indexCommit: input.indexCommit ?? null,
+      generation: input.generation ?? null,
+      reason: input.reason ?? null,
+      discovered: input.discovered ?? 0,
+      added: input.added ?? 0,
+      updated: input.updated ?? 0,
+      skipped: input.skipped ?? 0,
+      recordedAt,
+    };
+  }
+
+  forgeRefreshes(missionId: string): ForgeRefreshRecord[] {
+    const rows = this.db
+      .prepare("SELECT * FROM mission_forge_refreshes WHERE mission_id = ? ORDER BY seq")
+      .all(missionId) as Array<Record<string, unknown>>;
+    return rows.map((row) => ({
+      missionId, seq: Number(row.seq), cycle: Number(row.cycle),
+      status: String(row.status) as "ok" | "failed",
+      expectedCommit: String(row.expected_commit),
+      indexCommit: row.index_commit == null ? null : String(row.index_commit),
+      generation: row.generation == null ? null : Number(row.generation),
+      reason: row.reason == null ? null : String(row.reason),
+      discovered: Number(row.discovered), added: Number(row.added),
+      updated: Number(row.updated), skipped: Number(row.skipped),
+      recordedAt: String(row.recorded_at),
+    }));
   }
 
   /** Deterministic evidence ranking: score desc, target id asc on ties. */
