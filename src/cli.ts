@@ -2,6 +2,9 @@ import { SafetyBroker } from "./safety/broker.ts";
 import { engageKillSwitch, disengageKillSwitch } from "./safety/kill-switch.ts";
 import { verifyBudgetTraceWithLean } from "./verification/lean-trace.ts";
 import { createEvidenceCapsule, verifyEvidenceCapsule } from "./evidence/capsule.ts";
+import { executeOperatorCommand } from "./operator/cli.ts";
+import { createDashboard } from "./operator/dashboard.ts";
+import { Workspace } from "./operator/workspace.ts";
 
 /**
  * Broker CLI for judges and operators. Run with:
@@ -13,26 +16,6 @@ import { createEvidenceCapsule, verifyEvidenceCapsule } from "./evidence/capsule
  */
 
 const command = process.argv[2] ?? "status";
-if (command === "doctor") {
-  const { bwrapAvailable } = await import("./execution/sandbox.ts");
-  const { loadRunEnvFile } = await import("./lab/run-env.ts");
-  const { litellmEnvIssues } = await import("./routing/litellm.ts");
-  loadRunEnvFile();
-  // The LiteLLM proxy is the only dispatch path: doctor fails closed when
-  // its base URL, key, or lint-clean config is missing. Issue strings name
-  // variables and paths only, never values.
-  const litellmIssues = litellmEnvIssues();
-  const ok = bwrapAvailable() && litellmIssues.length === 0;
-  console.log(JSON.stringify({
-    node: process.version,
-    bwrap: bwrapAvailable(),
-    sandboxRequired: true,
-    unsandboxedOptOut: process.env.NIGHT_SHIFT_ALLOW_UNSANDBOXED === "1",
-    router: "litellm-only",
-    litellm: { ok: litellmIssues.length === 0, issues: litellmIssues },
-  }, null, 2));
-  process.exit(ok ? 0 : 1);
-}
 
 function broker(): SafetyBroker {
   return SafetyBroker.fromEnv();
@@ -238,8 +221,44 @@ async function demo(): Promise<void> {
   if (failed > 0) process.exitCode = 1;
 }
 
+const OPERATOR_COMMANDS = new Set([
+  "init", "doctor", "operator:status", "index", "context", "symbols", "impact", "deps",
+  "facts", "facts:add", "facts:ingest",
+  "mission:create", "mission:list", "mission:show", "mission:start", "mission:interrupt",
+  "mission:resume", "mission:stop", "mission:fail", "report",
+]);
+
+if (command === "dashboard") {
+  const args = process.argv.slice(3);
+  const portArg = args.indexOf("--port");
+  const hostArg = args.indexOf("--host");
+  const workspace = Workspace.open();
+  const dashboard = createDashboard(workspace, {
+    port: portArg >= 0 ? Number(args[portArg + 1]) : undefined,
+    host: hostArg >= 0 ? args[hostArg + 1] : "0.0.0.0",
+  });
+  console.log(`Night Shift mission control listening on ${dashboard.url} (bind 0.0.0.0)`);
+  if (!workspace.env.NIGHT_SHIFT_DASHBOARD_TOKEN) {
+    console.log("tip: set NIGHT_SHIFT_DASHBOARD_TOKEN to require a Bearer token for mutating endpoints");
+  }
+} else if (command === "doctor") {
+  const { loadRunEnvFile } = await import("./lab/run-env.ts");
+  loadRunEnvFile();
+  const result = await executeOperatorCommand("doctor", process.argv.slice(3));
+  process.stdout.write(result.stdout);
+  process.exitCode = result.exitCode;
+} else if (command === "status" && !process.argv.includes("--broker")) {
+  const result = await executeOperatorCommand("status", process.argv.slice(3));
+  process.stdout.write(result.stdout);
+  process.exitCode = result.exitCode;
+} else if (OPERATOR_COMMANDS.has(command)) {
+  const result = await executeOperatorCommand(command, process.argv.slice(3));
+  process.stdout.write(result.stdout);
+  process.exitCode = result.exitCode;
+} else {
 switch (command) {
   case "status":
+  case "broker:status":
     console.log(JSON.stringify(broker().status(), null, 2));
     break;
   case "kill":
@@ -270,6 +289,7 @@ switch (command) {
     await capsuleDemo();
     break;
   default:
-    console.error(`unknown command: ${command} (status|kill|unkill|recover|demo|broker:proof|formal:smoke|crew:run)`);
+    console.error(`unknown command: ${command} (init|doctor|status|index|context|facts|mission:*|report|dashboard|broker:status|kill|unkill|recover|demo|broker:proof|formal:smoke|crew:run)`);
     process.exitCode = 1;
+}
 }

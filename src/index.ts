@@ -143,3 +143,4 @@ export type {
   TenCycleResult, DirectedMissionOptions, DirectedMissionResult, DirectedCycleResult,
   DirectedCycleContext, DirectedLabOptions, EvolutionMissionRequest,
 } from "./mission/index.ts";
+export * from "./operator/index.ts";

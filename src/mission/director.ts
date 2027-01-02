@@ -228,6 +228,18 @@ function now(): string {
   return new Date().toISOString();
 }
 
+function toMissionRecord(row: Record<string, unknown>): MissionRecord {
+  return {
+    id: String(row.id), goal: String(row.goal), state: String(row.state) as MissionState,
+    missionBranch: String(row.mission_branch),
+    baseCommit: row.base_commit == null ? null : String(row.base_commit),
+    maxCycles: Number(row.max_cycles),
+    cyclesRun: Number(row.cycles_run),
+    currentTargetId: row.current_target_id == null ? null : String(row.current_target_id),
+    strategy: String(row.strategy), createdAt: String(row.created_at), updatedAt: String(row.updated_at),
+  };
+}
+
 function scoreEvidence(evidence: EvidenceComponent[]): number {
   if (!evidence.length) return 0;
   return evidence.reduce((sum, e) => sum + e.value, 0) / evidence.length;
@@ -277,16 +289,13 @@ export class MissionDirector {
 
   mission(id: string): MissionRecord | null {
     const row = this.db.prepare("SELECT * FROM missions WHERE id = ?").get(id) as Record<string, unknown> | undefined;
-    if (!row) return null;
-    return {
-      id: String(row.id), goal: String(row.goal), state: String(row.state) as MissionState,
-      missionBranch: String(row.mission_branch),
-      baseCommit: row.base_commit == null ? null : String(row.base_commit),
-      maxCycles: Number(row.max_cycles),
-      cyclesRun: Number(row.cycles_run),
-      currentTargetId: row.current_target_id == null ? null : String(row.current_target_id),
-      strategy: String(row.strategy), createdAt: String(row.created_at), updatedAt: String(row.updated_at),
-    };
+    return row ? toMissionRecord(row) : null;
+  }
+
+  /** All missions, newest first. Used by the operator status and dashboard. */
+  missions(): MissionRecord[] {
+    const rows = this.db.prepare("SELECT * FROM missions ORDER BY updated_at DESC, id ASC").all() as Array<Record<string, unknown>>;
+    return rows.map(toMissionRecord);
   }
 
   private requireMission(id: string): MissionRecord {
@@ -333,6 +342,14 @@ export class MissionDirector {
     const mission = this.requireMission(id);
     if (mission.state === "completed" || mission.state === "stopped" || mission.state === "failed") return mission;
     this.setState(id, "failed");
+    return this.mission(id)!;
+  }
+
+  /** Operator-requested clean stop. Unlike fail(), records a deliberate halt. */
+  stop(id: string): MissionRecord {
+    const mission = this.requireMission(id);
+    if (mission.state === "completed" || mission.state === "stopped" || mission.state === "failed") return mission;
+    this.setState(id, "stopped");
     return this.mission(id)!;
   }
 

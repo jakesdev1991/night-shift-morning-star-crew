@@ -13,7 +13,7 @@
     "test": "node --test tests/*.test.ts",
     "test:coverage": "mkdir -p coverage && node --experimental-test-coverage --test-coverage-include=\"src/**/*.ts\" --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info --test tests/*.test.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "broker:status": "node src/cli.ts status",
+    "broker:status": "node src/cli.ts status --broker",
     "broker:kill": "node src/cli.ts kill",
     "broker:unkill": "node src/cli.ts unkill",
     "broker:recover": "node src/cli.ts recover",
@@ -22,7 +22,8 @@
     "formal:smoke": "node src/cli.ts formal:smoke",
     "capsule:demo": "node src/cli.ts capsule:demo",
     "crew:run": "node src/cli.ts crew:run",
-    "doctor": "node src/cli.ts doctor"
+    "doctor": "node src/cli.ts doctor",
+    "nightshift": "node src/cli.ts"
   },
   "dependencies": {
     "@future-agi/omega-core": "^1.5.0",

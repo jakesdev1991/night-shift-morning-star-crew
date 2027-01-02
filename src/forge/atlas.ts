@@ -52,7 +52,7 @@ export interface CollectResult {
 
 const SKIP_DIRS = new Set([
   "node_modules", ".git", "dist", "build", "coverage", "runs", "vendor", ".next", ".nuxt",
-  "target", ".venv", "venv", "__pycache__", ".forge", ".hermes", ".cache", ".idea", ".vscode",
+  "target", ".venv", "venv", "__pycache__", ".forge", ".nightshift", ".hermes", ".cache", ".idea", ".vscode",
   "out", ".turbo", ".pytest_cache", ".ruff_cache", ".mypy_cache",
 ]);
 const SECRET_FILE = /(^|\/)(\.env(\.[^/]*)?|[^/]*\.(pem|key|p12|pfx|keystore)|id_rsa[^/]*|credentials[^/]*)$/i;

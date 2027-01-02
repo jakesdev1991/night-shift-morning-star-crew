@@ -23,3 +23,6 @@ runs/*-broker-state.json*
 # RunLog cross-process append locks (transient)
 runs/*.lock
 runs/*.lock.stale-*
+
+# Operator workspace: config, broker state, ledgers, knowledge, reports
+.nightshift/

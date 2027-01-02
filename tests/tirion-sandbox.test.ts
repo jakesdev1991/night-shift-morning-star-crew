@@ -9,7 +9,7 @@ import { SafetyBroker } from "../src/safety/broker.ts";
 
 const candidate = { id: "cand-1", description: "add tests", changedPaths: ["src/b.ts"] };
 
-test("sandbox args: read-only root, tmpfs home and /tmp, worktree bind after tmpfs, no network when disabled", async () => {
+test("sandbox args: read-only root, tmpfs home and /tmp, worktree bind after tmpfs, no network when disabled", { skip: bwrapAvailable() ? false : "bubblewrap not installed" }, async () => {
   const dir = await mkdtemp(join(tmpdir(), "tirion-sbx-"));
   const args = buildTirionSandboxArgs(dir, "do the thing", { allowNetwork: false, home: "/home/testuser" });
   assert.equal(args[0], "--ro-bind");
@@ -24,13 +24,13 @@ test("sandbox args: read-only root, tmpfs home and /tmp, worktree bind after tmp
   assert.equal(args.at(-1), "do the thing");
 });
 
-test("sandbox args keep network by default", async () => {
+test("sandbox args keep network by default", { skip: bwrapAvailable() ? false : "bubblewrap not installed" }, async () => {
   const dir = await mkdtemp(join(tmpdir(), "tirion-sbx-"));
   const args = buildTirionSandboxArgs(dir, "prompt", { home: "/home/testuser" });
   assert.ok(!args.includes("--unshare-net"));
 });
 
-test("sandbox prefix equals the plain args up to the command separator", async () => {
+test("sandbox prefix equals the plain args up to the command separator", { skip: bwrapAvailable() ? false : "bubblewrap not installed" }, async () => {
   const dir = await mkdtemp(join(tmpdir(), "tirion-sbx-"));
   const prefix = buildTirionSandboxPrefix(dir, { home: "/home/testuser" });
   const args = buildTirionSandboxArgs(dir, "prompt", { home: "/home/testuser" });
