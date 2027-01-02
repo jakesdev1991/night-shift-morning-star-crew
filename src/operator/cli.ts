@@ -6,6 +6,12 @@
  * prints the result and sets process.exitCode.
  */
 import { Workspace } from "./workspace.ts";
+import { writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import {
+  RECURSION_FAST, trackById, checkEntry, timeVerifier, leanGate, paretoFrontier, scoreOf,
+  CandidateLedger, type Candidate, type Gate, type TrackId,
+} from "../challenge/index.ts";
 import { defaultConfig, type NightShiftConfig } from "./config.ts";
 import { formatDoctorReport, runDoctor } from "./doctor.ts";
 import { operatorStatus } from "./status.ts";
@@ -18,6 +24,22 @@ export interface CommandResult {
   stdout: string;
 }
 
+function splitArgv(args: string[], name: string): string[] {
+  const idx = args.indexOf(name);
+  if (idx < 0) return [];
+  const out: string[] = [];
+  for (let i = idx + 1; i < args.length && !args[i].startsWith("--"); i += 1) out.push(args[i]);
+  return out;
+}
+
+function formatChallengeCheck(report: { track: string; entryDir: string; gates: Gate[]; verifyMedianMs: number | null; localPassed: boolean }): string {
+  const lines = [`challenge check · ${report.track} · ${report.entryDir}`];
+  for (const g of report.gates) lines.push(`  [${g.status.toUpperCase().padEnd(7)}] ${g.id}: ${g.detail}`);
+  lines.push(report.localPassed ? "local pre-flight PASSED" : "local pre-flight FAILED");
+  lines.push("this is a local check only, not an official result (certificate + secure replay decide validity)");
+  return `${lines.join("\n")}\n`;
+}
+
 function j(value: unknown): string {
   return `${JSON.stringify(value, null, 2)}\n`;
 }
@@ -25,7 +47,8 @@ function j(value: unknown): string {
 const VALUE_FLAGS = new Set([
   "--name", "--goal", "--proposer", "--certifier", "--max-usd", "--max-tokens",
   "--max-chars", "--kind", "--subject", "--source", "--confidence", "--evidence",
-  "--commit", "--out", "--max-cycles", "--limit", "--bwrap-path",
+  "--commit", "--out", "--max-cycles", "--limit", "--bwrap-path", "--track", "--verifier",
+  "--lean-cmd", "--prove-seconds", "--proof-bytes", "--verify-ms", "--note", "--id", "--report",
 ]);
 
 function flag(args: string[], name: string): string | undefined {
@@ -254,6 +277,74 @@ export async function executeOperatorCommand(
           return ok(`Report written to ${saved}\n`);
         }
         return ok(report);
+      }
+
+      case "challenge:check": {
+        const entry = positional[0];
+        if (!entry) return fail("usage: nightshift challenge:check <entryDir> [--track final-proof-size|max-proof-size] [--verifier <program> [args...]] [--lean-cmd <program> [args...]] [--out <report.json>]");
+        const trackId = (flag(args, "--track") ?? "final-proof-size") as TrackId;
+        const track = trackById(RECURSION_FAST, trackId);
+        const entryAbs = resolve(workspace.paths.root, entry);
+        const structural = checkEntry(RECURSION_FAST, entryAbs);
+        const gates: Gate[] = [];
+        gates.push({ id: "structure", status: structural.ok ? "pass" : "fail", detail: structural.ok ? `${Object.keys(structural.manifest).length} file(s), claim.json valid` : structural.problems.join("; ") });
+        const verifierArgv = splitArgv(args, "--verifier");
+        const timing = timeVerifier(verifierArgv, RECURSION_FAST);
+        const { samplesMs: _samples, medianMs: _median, ...timingGate } = timing;
+        gates.push(timingGate);
+        const leanArgv = splitArgv(args, "--lean-cmd");
+        gates.push(leanGate(leanArgv.length ? leanArgv : undefined, entryAbs));
+        const report = {
+          challenge: RECURSION_FAST.id,
+          track: track.id,
+          entryDir: entryAbs,
+          manifest: structural.manifest,
+          verifySamplesMs: timing.samplesMs,
+          verifyMedianMs: timing.medianMs,
+          gates,
+          localPassed: gates.every((g) => g.status === "pass"),
+          note: "Local pre-flight only. Official validity comes from the evaluator's certificate and secure replay.",
+          generatedAt: new Date().toISOString(),
+        };
+        const out = flag(args, "--out");
+        if (out) writeFileSync(resolve(workspace.paths.root, out), `${JSON.stringify(report, null, 2)}\n`);
+        return { exitCode: report.localPassed ? 0 : 1, stdout: asJson ? j(report) : formatChallengeCheck(report) };
+      }
+
+      case "challenge:record": {
+        const id = flag(args, "--id");
+        const proveSeconds = Number(flag(args, "--prove-seconds"));
+        const proofBytes = Number(flag(args, "--proof-bytes"));
+        const trackId = (flag(args, "--track") ?? "final-proof-size") as TrackId;
+        if (!id) return fail("usage: nightshift challenge:record --id <id> --prove-seconds <s> --proof-bytes <n> [--track ...] [--official-valid] [--note <text>]");
+        if (!(proveSeconds > 0) || !Number.isSafeInteger(proofBytes) || proofBytes <= 0) return fail("--prove-seconds must be > 0 and --proof-bytes a positive integer");
+        trackById(RECURSION_FAST, trackId);
+        const ledger = new CandidateLedger(join(workspace.paths.dir, "challenges", RECURSION_FAST.id, "candidates.json"));
+        const verifyMs = Number(flag(args, "--verify-ms"));
+        if (!(verifyMs >= 0)) return fail("--verify-ms is required (median verifier time, ms)");
+        const candidate: Candidate = {
+          id,
+          track: trackId,
+          proveSeconds,
+          proofBytes,
+          verifyMedianMs: verifyMs,
+          valid: hasFlag(args, "--official-valid"),
+          recordedAt: new Date().toISOString(),
+          note: flag(args, "--note"),
+        };
+        ledger.record(candidate);
+        return ok(`${asJson ? j(candidate) : `recorded ${id} on ${trackId}: ${candidate.valid ? "officially VALID" : "provisional (not officially validated)"}, score ${scoreOf(candidate).toExponential(4)}`}\n`);
+      }
+
+      case "challenge:frontier": {
+        const trackId = (flag(args, "--track") ?? "final-proof-size") as TrackId;
+        trackById(RECURSION_FAST, trackId);
+        const ledger = new CandidateLedger(join(workspace.paths.dir, "challenges", RECURSION_FAST.id, "candidates.json"));
+        const front = paretoFrontier(ledger.load(), trackId);
+        if (asJson) return ok(j(front));
+        if (front.length === 0) return ok(`no officially valid candidates on ${trackId} yet\n`);
+        const rows = front.map((c) => `  ${c.id.padEnd(24)} ${c.proveSeconds.toFixed(3).padStart(10)} s  ${String(c.proofBytes).padStart(10)} B  score ${scoreOf(c).toExponential(4)}`);
+        return ok([`Pareto frontier · ${trackId} · ${front.length} retained`, ...rows].join("\n") + "\n");
       }
 
       default:

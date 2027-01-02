@@ -226,6 +226,7 @@ const OPERATOR_COMMANDS = new Set([
   "facts", "facts:add", "facts:ingest",
   "mission:create", "mission:list", "mission:show", "mission:start", "mission:interrupt",
   "mission:resume", "mission:stop", "mission:fail", "report",
+  "challenge:check", "challenge:record", "challenge:frontier",
 ]);
 
 if (command === "dashboard") {
