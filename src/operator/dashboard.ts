@@ -27,6 +27,7 @@ export interface DashboardServer {
 }
 
 const MAX_BODY_BYTES = 64 * 1024;
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1"]);
 
 function json(res: ServerResponse, status: number, body: unknown): void {
   const payload = JSON.stringify(body, null, 2);
@@ -66,9 +67,16 @@ export function createDashboard(workspace: Workspace, options: DashboardOptions 
       const path = url.pathname;
       const method = req.method ?? "GET";
 
-      if (method !== "GET" && token && req.headers.authorization !== `Bearer ${token}`) {
-        json(res, 401, { error: "NIGHT_SHIFT_DASHBOARD_TOKEN required for mutations" });
-        return;
+      if (method !== "GET") {
+        // Fail closed: without a token, mutations are only allowed on a loopback-only bind.
+        if (!token && !LOOPBACK_HOSTS.has(host)) {
+          json(res, 403, { error: "mutations disabled: set NIGHT_SHIFT_DASHBOARD_TOKEN or bind --host 127.0.0.1" });
+          return;
+        }
+        if (token && req.headers.authorization !== `Bearer ${token}`) {
+          json(res, 401, { error: "NIGHT_SHIFT_DASHBOARD_TOKEN required for mutations" });
+          return;
+        }
       }
 
       if (method === "GET" && path === "/") {

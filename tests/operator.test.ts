@@ -120,3 +120,24 @@ test("dashboard rejects mutations without the bearer token", async () => {
     rmSync(repo, { recursive: true, force: true });
   }
 });
+
+test("dashboard refuses mutations on a network bind without a token", async () => {
+  const repo = makeRepo();
+  try {
+    await executeOperatorCommand("init", ["--name", "demo", "--goal", "g"], ENV, repo);
+    const ws = Workspace.open(repo, ENV);
+    const dash = createDashboard(ws, { port: 0, host: "0.0.0.0", token: "" });
+    try {
+      if (!dash.server.listening) await once(dash.server, "listening");
+      const res = await fetch(`http://127.0.0.1:${new URL(dash.url.replace("localhost", "127.0.0.1")).port}/api/kill`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: "{}",
+      });
+      assert.equal(res.status, 403);
+      assert.equal(ws.killSwitchEngaged(), false);
+    } finally {
+      await dash.close();
+    }
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
